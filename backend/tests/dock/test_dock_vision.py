@@ -7,6 +7,10 @@ import pytest
 import cv2
 import numpy as np
 
+# These exercise the physical-hardware scan path, which is disabled by
+# default (Stage 1). Enable it explicitly for this module.
+pytestmark = pytest.mark.usefixtures("hardware_enabled")
+
 
 def _make_dummy_jpeg(width: int = 320, height: int = 240) -> bytes:
     """Create a minimal valid JPEG image in memory."""

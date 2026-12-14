@@ -218,8 +218,9 @@ class RideService:
             try:
                 payload = jwt.decode(
                     ride_token,
-                    settings.RIDE_TOKEN_SECRET,
-                    algorithms=[settings.RIDE_TOKEN_ALGORITHM],
+                    settings.RIDE_TOKEN_SECRET.get_secret_value(),
+                    # Pinned; never taken from the token header.
+                    algorithms=["HS256"],
                 )
                 if payload.get("type") != "ride":
                     raise RideTokenInvalidError()

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.repository import AuditLogRepository
 from app.core.exceptions import AppException
+from app.core.hardware_gate import require_hardware_enabled
 from app.core.rate_limit import limiter
 from app.core.response import error_response, success_response
 from app.database import get_db
@@ -90,7 +91,7 @@ MAX_IMAGE_BYTES = 200 * 1024
 MIN_IMAGE_BYTES = 1_024
 
 
-@router.post("/{dock_id}/scan")
+@router.post("/{dock_id}/scan", dependencies=[Depends(require_hardware_enabled)])
 @limiter.limit("20/minute")
 async def scan_dock_image(
     dock_id: uuid.UUID,

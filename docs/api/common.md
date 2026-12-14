@@ -184,6 +184,28 @@ Example:
 
 500 Internal Server Error
 
+503 Service Unavailable (a capability disabled in this release, e.g. `HARDWARE_DISABLED`)
+
+## Errors raised outside route handlers
+
+Authentication and authorization dependencies, unknown routes and request
+validation also use the error envelope above (never FastAPI's default
+`{"detail": ...}` shape):
+
+| Situation | Status | `error.code` |
+|---|---|---|
+| Missing, malformed, expired or rotated-out access token | 401 | `AUTH_INVALID_TOKEN` / `AUTH_TOKEN_EXPIRED` |
+| Authenticated but lacking the role | 403 | `AUTH_FORBIDDEN` |
+| Unknown route | 404 | `NOT_FOUND` |
+| Wrong method | 405 | `METHOD_NOT_ALLOWED` |
+| Request body/query fails validation | 422 | `VALIDATION_ERROR` |
+
+`VALIDATION_ERROR` messages name the failing fields only; submitted values are
+never echoed back.
+
+Access tokens carry a `kid` header. After a signing-key rotation, tokens from
+the previous key are rejected with 401 and clients must refresh or log in again.
+
 ---
 
 # Error Code Convention

@@ -21,17 +21,56 @@ promotes that user's role to ADMIN directly in the DB — `require_role`
 re-reads the user from the DB on every request, so the already-issued
 token remains valid after the promotion.
 """
+import os
+import secrets
 import uuid
 from collections.abc import AsyncGenerator
 from unittest.mock import MagicMock
 
+
+def _install_test_environment() -> None:
+    """Pin the test configuration BEFORE ``app`` is imported.
+
+    ``app.config.settings`` is built at import time and reads ``backend/.env``.
+    Real environment variables take precedence over ``.env``, so setting them
+    here guarantees tests never use a developer's local keys or secrets: a
+    fresh RSA pair and ride secret are generated for every test session.
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    os.environ.update(
+        {
+            "ENVIRONMENT": "test",
+            "JWT_PRIVATE_KEY": key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            ).decode(),
+            "JWT_PUBLIC_KEY": key.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ).decode(),
+            "JWT_KEY_ID": "test-session",
+            "RIDE_TOKEN_SECRET": secrets.token_urlsafe(48),
+            "RELEASE_STAGE": "1",
+            "PAYMENTS_PROVIDER": "simulated",
+            "HARDWARE_ENABLED": "false",
+            "DOCK_SIMULATOR_ENABLED": "false",
+        }
+    )
+    for name in ("JWT_PRIVATE_KEY_FILE", "JWT_PUBLIC_KEY_FILE"):
+        os.environ.pop(name, None)
+
+
+_install_test_environment()
+
+import fakeredis
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-
-import fakeredis
 
 from app import models  # noqa: F401 — registers every model on Base.metadata
 from app.core.firebase import get_firebase_service
@@ -52,6 +91,22 @@ def debug_scan_dir(tmp_path, monkeypatch):
     target = tmp_path / "debug_scans"
     monkeypatch.setattr(dock_vision_router, "DEBUG_SCAN_DIR", target)
     return target
+
+
+# ── Capability toggles ───────────────────────────────────────────────────────
+
+@pytest.fixture
+def hardware_enabled(monkeypatch):
+    """Enable the physical-hardware routes for one test.
+
+    Allowed only because ENVIRONMENT is development/test (the config validator
+    refuses HARDWARE_ENABLED in staging/production until Stage 2 prerequisites
+    exist). Production default is disabled, and so is the test default.
+    """
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "HARDWARE_ENABLED", True)
+    return settings
 
 
 # ── DB engine — fresh in-memory SQLite per test function ─────────────────────

@@ -29,7 +29,7 @@ def make_ride_jwt(dock_id, *, ttl_seconds=30, user_id=None) -> str:
             "iat": now,
             "exp": now + timedelta(seconds=ttl_seconds),
         },
-        settings.RIDE_TOKEN_SECRET,
+        settings.RIDE_TOKEN_SECRET.get_secret_value(),
         algorithm=settings.RIDE_TOKEN_ALGORITHM,
     )
 

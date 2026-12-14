@@ -57,5 +57,7 @@ class RazorpayGateway:
 @lru_cache(maxsize=1)
 def get_razorpay_gateway() -> RazorpayGateway:
     return RazorpayGateway(
-        settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET, settings.RAZORPAY_WEBHOOK_SECRET
+        settings.RAZORPAY_KEY_ID,
+        settings.RAZORPAY_KEY_SECRET.get_secret_value(),
+        settings.RAZORPAY_WEBHOOK_SECRET.get_secret_value(),
     )

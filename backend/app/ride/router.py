@@ -8,6 +8,7 @@ from app.audit.repository import AuditLogRepository
 from app.auth.dependencies import CurrentUser
 from app.core.exceptions import AppException
 from app.core.firebase import FirebaseService, get_firebase_service
+from app.core.hardware_gate import require_hardware_enabled
 from app.core.rate_limit import limiter
 from app.core.redis import get_redis_client
 from app.core.response import error_response, success_response
@@ -61,7 +62,7 @@ async def request_ride_token(
         return error_response(exc.code, exc.message, exc.http_status)
 
 
-@router.post("/confirm")
+@router.post("/confirm", dependencies=[Depends(require_hardware_enabled)])
 async def confirm_ride(body: ConfirmRideRequest, service: RideServiceDep):
     """Called by dock hardware. No user auth required — the ride token IS the auth."""
     try:

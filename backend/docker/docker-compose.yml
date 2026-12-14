@@ -70,7 +70,9 @@ services:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/scooter_db
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: development
-      RIDE_TOKEN_SECRET: dev_ride_secret_change_before_deploy
+      # Development only. The fallback value is on the known-secrets list, so
+      # staging/production refuse it. Production uses docker-compose.prod.yml.
+      RIDE_TOKEN_SECRET: ${RIDE_TOKEN_SECRET:-dev-only-ride-token-secret-not-for-deployment}
     volumes:
       - ../:/app
     ports:

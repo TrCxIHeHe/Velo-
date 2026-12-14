@@ -6,9 +6,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+# Which requirements set to install: base (default; development compose) or
+# prod (production compose: base + gunicorn). Only requirements/ is copied;
+# no source, .env or secret ever enters the builder stage.
+ARG REQUIREMENTS=base
+
 WORKDIR /build
-COPY requirements/base.txt .
-RUN pip install --no-cache-dir --user -r base.txt
+COPY requirements/ ./requirements/
+RUN pip install --no-cache-dir --user -r requirements/${REQUIREMENTS}.txt
 
 FROM python:3.12-slim
 

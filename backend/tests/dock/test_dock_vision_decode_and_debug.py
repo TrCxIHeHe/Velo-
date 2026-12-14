@@ -15,7 +15,9 @@ from app.wallet.repository import WalletRepository
 from app.wallet.service import WalletService
 from tests.dock.qr_frames import frame_with_qr, frame_without_qr, make_ride_jwt
 
-pytestmark = pytest.mark.asyncio
+# These exercise the physical-hardware scan path, which is disabled by
+# default (Stage 1). Enable it explicitly for this module.
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("hardware_enabled")]
 
 DOCK = uuid.UUID("33333333-3333-3333-3333-333333333333")
 TOKEN = make_ride_jwt(DOCK)
