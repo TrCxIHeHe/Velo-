@@ -34,7 +34,7 @@ class RideRepository:
         return result.scalar_one_or_none()
 
     async def transition(
-        self, ride_id: uuid.UUID, expected_status: str, **values
+        self, ride_id: uuid.UUID, expected_status: str, *, extra_where: tuple = (), **values
     ) -> bool:
         """Compare-and-set: apply ``values`` only if the ride is still in
         ``expected_status``. Returns False when another request moved it first.
@@ -45,7 +45,7 @@ class RideRepository:
         """
         result = await self.session.execute(
             update(Ride)
-            .where(Ride.id == ride_id, Ride.status == expected_status)
+            .where(Ride.id == ride_id, Ride.status == expected_status, *extra_where)
             .values(**values)
         )
         await self.session.flush()
@@ -85,11 +85,6 @@ class RideRepository:
     async def find_by_jti(self, jti: str) -> Ride | None:
         result = await self.session.execute(select(Ride).where(Ride.ride_token_jti == jti))
         return result.scalar_one_or_none()
-
-    async def update(self, ride_id: uuid.UUID, **kwargs) -> Ride | None:
-        await self.session.execute(update(Ride).where(Ride.id == ride_id).values(**kwargs))
-        await self.session.flush()
-        return await self.find_by_id(ride_id)
 
     async def list_for_user(
         self, user_id: uuid.UUID, skip: int = 0, limit: int = 20

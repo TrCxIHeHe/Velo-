@@ -1,15 +1,20 @@
 """Pending-ride cancellation vs. activation: an ACTIVE ride is never cancelled,
 and a cancelled ride is never activated."""
+from datetime import datetime, timezone
+
 import pytest
 from sqlalchemy import select, update
 
 from app.core.exceptions import RideInvalidStateError, RideTokenInvalidError
 from app.models import AuditLog, Ride
 
+# Hardware path (POST /rides/confirm): enabled for these tests only; HARDWARE
+# rides are paid from REAL funds, hence fund_real().
+pytestmark = pytest.mark.usefixtures("hardware_enabled")
 
 async def _pending(world):
-    a = await world.dock("A", vehicles=1)
-    await world.fund(100)
+    a = await world.dock("A", vehicles=1, demo=False)  # hardware path: a real dock
+    await world.fund_real(100)
     svc = world.service()
     token = await svc.request_ride_token(world.user_id, a)
     await world.db.commit()
@@ -19,8 +24,12 @@ async def _pending(world):
 async def _raw_status(world, ride_id, status):
     """Change the row WITHOUT updating the already-loaded ORM object — i.e. the
     state another request committed after this one read the ride."""
+    values = {"status": status}
+    if status == "ACTIVE":  # what a real activation writes in the same UPDATE
+        values |= {"activation_source": "HARDWARE",
+                   "started_at": datetime.now(timezone.utc).replace(tzinfo=None)}
     await world.db.execute(
-        update(Ride).where(Ride.id == ride_id).values(status=status)
+        update(Ride).where(Ride.id == ride_id).values(**values)
         .execution_options(synchronize_session=False)
     )
 

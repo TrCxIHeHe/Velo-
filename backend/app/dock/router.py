@@ -4,9 +4,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.repository import AuditLogRepository
 from app.auth.dependencies import require_role
-from app.core.exceptions import AppException
-from app.core.response import error_response, success_response
+from app.core.response import success_response
 from app.database import get_db
 from app.dock.repository import DockRepository, VehicleRepository
 from app.dock.schemas import DockCreate, DockUpdate, VehicleCreate, VehicleStatusUpdate
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/docks", tags=["docks"])
 
 
 def get_dock_service(session: Annotated[AsyncSession, Depends(get_db)]) -> DockService:
-    return DockService(DockRepository(session), VehicleRepository(session))
+    return DockService(DockRepository(session), VehicleRepository(session), AuditLogRepository(session))
 
 
 DockServiceDep = Annotated[DockService, Depends(get_dock_service)]
@@ -34,11 +34,8 @@ async def list_docks(service: DockServiceDep, active_only: bool = True):
 @router.get("/{dock_id}")
 async def get_dock(dock_id: uuid.UUID, service: DockServiceDep):
     """Dock detail with slot availability. Public."""
-    try:
-        dock = await service.get_dock(dock_id)
-        return success_response(dock.model_dump())
-    except AppException as exc:
-        return error_response(exc.code, exc.message, exc.http_status)
+    dock = await service.get_dock(dock_id)
+    return success_response(dock.model_dump())
 
 
 # ── Admin-only endpoints ──────────────────────────────────────────────────────
@@ -51,11 +48,8 @@ async def create_dock(body: DockCreate, service: DockServiceDep):
 
 @router.patch("/{dock_id}", dependencies=[Depends(require_role("ADMIN"))])
 async def update_dock(dock_id: uuid.UUID, body: DockUpdate, service: DockServiceDep):
-    try:
-        dock = await service.update_dock(dock_id, body)
-        return success_response(dock.model_dump())
-    except AppException as exc:
-        return error_response(exc.code, exc.message, exc.http_status)
+    dock = await service.update_dock(dock_id, body)
+    return success_response(dock.model_dump())
 
 
 @router.get("/vehicles/all", dependencies=[Depends(require_role("ADMIN"))])
@@ -66,17 +60,11 @@ async def list_vehicles(service: DockServiceDep, skip: int = 0, limit: int = 100
 
 @router.post("/vehicles", dependencies=[Depends(require_role("ADMIN"))])
 async def add_vehicle(body: VehicleCreate, service: DockServiceDep):
-    try:
-        vehicle = await service.add_vehicle(body)
-        return success_response(vehicle.model_dump(), status_code=201)
-    except AppException as exc:
-        return error_response(exc.code, exc.message, exc.http_status)
+    vehicle = await service.add_vehicle(body)
+    return success_response(vehicle.model_dump(), status_code=201)
 
 
 @router.patch("/vehicles/{vehicle_id}", dependencies=[Depends(require_role("ADMIN"))])
 async def update_vehicle(vehicle_id: uuid.UUID, body: VehicleStatusUpdate, service: DockServiceDep):
-    try:
-        vehicle = await service.update_vehicle(vehicle_id, body)
-        return success_response(vehicle.model_dump())
-    except AppException as exc:
-        return error_response(exc.code, exc.message, exc.http_status)
+    vehicle = await service.update_vehicle(vehicle_id, body)
+    return success_response(vehicle.model_dump())

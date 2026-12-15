@@ -17,7 +17,7 @@ import 'package:scooter/features/wallet/presentation/providers/wallet_providers.
 import 'support/fakes.dart';
 
 class _Harness {
-  _Harness({Ride? ride, bool standalone = true})
+  _Harness({Ride? ride, this.standalone = true})
     : rides = FakeRideRepository(active: ride ?? activeRide()),
       docks = FakeDockRepository(
         docks: [
@@ -25,12 +25,11 @@ class _Harness {
           dock('B', name: 'Bravo'),
           dock('C', name: 'Charlie'),
         ],
-      ),
-      _standalone = standalone;
+      );
 
   final FakeRideRepository rides;
   final FakeDockRepository docks;
-  final bool _standalone;
+  final bool standalone;
   DateTime now = DateTime.utc(2026, 10, 11, 10, 12, 34);
 
   Future<void> pump(WidgetTester tester) async {
@@ -40,7 +39,7 @@ class _Harness {
         GoRoute(
           path: '/ride/active',
           builder: (_, __) => RideTrackingScreen(
-            standalone: _standalone,
+            standalone: standalone,
             now: () => now,
             mapBuilder: (_, data, onSelect) =>
                 Container(key: const Key('fake-map')),

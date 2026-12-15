@@ -10,9 +10,9 @@ abstract final class ApiConstants {
   static const String me = '/auth/me';
 
   static const String wallet = '/wallet';
-  static const String walletTopup = '/wallet/topup';
   static const String walletTransactions = '/wallet/transactions';
   static const String paymentsOrders = '/payments/orders';
+  static const String simulatedOrders = '/payments/simulated/orders';
 
   static const String rides = '/rides';
   static const String docks = '/docks';

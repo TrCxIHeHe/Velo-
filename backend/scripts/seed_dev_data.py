@@ -63,15 +63,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from decimal import Decimal
+
 from sqlalchemy import delete, select
 
+from app.core.money import to_paise
 from app.database import AsyncSessionFactory
+from app.dock.repository import DockRepository
 from app.models.dock import Dock, DockSlot
 from app.models.ride import Ride
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.models.wallet import Wallet, WalletTransaction
-
+from app.models.wallet import FUND_SIMULATED, Wallet, WalletTransaction
+from scripts._dev_only import refuse_outside_development
 
 # ---------------------------------------------------------------------------
 # Fixed deterministic IDs for the physical demo.
@@ -160,6 +164,8 @@ async def get_or_create_test_user(session, firebase_uid: str | None) -> User:
 
 
 async def reset_wallet(session, user_id: uuid.UUID, balance: float) -> Wallet:
+    # Demo credit only: the seeded balance is SIMULATED money (never REAL).
+    balance_paise = to_paise(Decimal(str(balance)))
     result = await session.execute(
         select(Wallet).where(Wallet.user_id == user_id)
     )
@@ -168,14 +174,16 @@ async def reset_wallet(session, user_id: uuid.UUID, balance: float) -> Wallet:
     if wallet is None:
         wallet = Wallet(
             user_id=user_id,
-            balance=balance,
             currency="INR",
+            real_balance_paise=0,
+            simulated_balance_paise=balance_paise,
         )
         session.add(wallet)
         await session.flush()
         print(f"Created wallet: {wallet.id}")
     else:
-        wallet.balance = balance
+        wallet.real_balance_paise = 0
+        wallet.simulated_balance_paise = balance_paise
         wallet.currency = "INR"
         print(f"Reset wallet: {wallet.id}")
 
@@ -189,9 +197,11 @@ async def reset_wallet(session, user_id: uuid.UUID, balance: float) -> Wallet:
     transaction = WalletTransaction(
         wallet_id=wallet.id,
         type="CREDIT",
-        source="TOPUP",
-        amount=balance,
-        balance_after=balance,
+        source="ADMIN_ADJUSTMENT",
+        fund_type=FUND_SIMULATED,
+        amount_paise=balance_paise,
+        balance_after_paise=balance_paise,
+        fund_balance_after_paise=balance_paise,
         reference_id=SEED_TRANSACTION_REFERENCE,
         note="Initial balance for Velo physical development demo",
     )
@@ -200,7 +210,7 @@ async def reset_wallet(session, user_id: uuid.UUID, balance: float) -> Wallet:
     await session.flush()
 
     print(f"  Balance: ₹{balance:.2f}")
-    print(f"  Ledger:  +₹{balance:.2f} CREDIT")
+    print(f"  Ledger:  +₹{balance:.2f} CREDIT (SIMULATED demo credit)")
 
     return wallet
 
@@ -225,6 +235,7 @@ async def reset_dock(
             address=address,
             total_slots=len(slot_ids),
             is_active=True,
+            is_demo=True,  # seeded docks are demo docks (simulated rides only)
         )
         session.add(dock)
         await session.flush()
@@ -236,6 +247,7 @@ async def reset_dock(
         dock.address = address
         dock.total_slots = len(slot_ids)
         dock.is_active = True
+        dock.is_demo = True
         print(f"Reset dock: {name} ({dock_id})")
 
     for number, slot_id in enumerate(slot_ids, start=1):
@@ -246,13 +258,13 @@ async def reset_dock(
                 id=slot_id,
                 dock_id=dock_id,
                 slot_number=number,
-                is_occupied=False,
             )
             session.add(slot)
         else:
             slot.dock_id = dock_id
             slot.slot_number = number
-            slot.is_occupied = False
+        # Occupancy (vehicles.slot_id + mirror) is written only by the slot
+        # helpers in main().
 
     await session.flush()
     return dock
@@ -289,7 +301,8 @@ async def reset_demo_vehicle(session) -> Vehicle:
             vehicle_type="SCOOTER",
             battery_level=100,
             status="AVAILABLE",
-            slot_id=START_SLOT_1_ID,
+            slot_id=None,  # docked below through DockRepository.place_vehicle
+            is_demo=True,
         )
         session.add(vehicle)
         print(f"Created demo scooter: {DEV_VEHICLE_ID}")
@@ -298,7 +311,7 @@ async def reset_demo_vehicle(session) -> Vehicle:
         vehicle.vehicle_type = "SCOOTER"
         vehicle.battery_level = 100
         vehicle.status = "AVAILABLE"
-        vehicle.slot_id = START_SLOT_1_ID
+        vehicle.is_demo = True
         print(f"Reset demo scooter: {DEV_VEHICLE_ID}")
 
     await session.flush()
@@ -306,6 +319,7 @@ async def reset_demo_vehicle(session) -> Vehicle:
 
 
 async def main(firebase_uid: str | None, balance: float) -> None:
+    refuse_outside_development()
     if balance <= 0:
         raise ValueError("--balance must be greater than 0")
 
@@ -341,17 +355,15 @@ async def main(firebase_uid: str | None, balance: float) -> None:
             [DEST_SLOT_1_ID, DEST_SLOT_2_ID],
         )
 
-        # 6. Demo scooter starts in Start Dock / Slot 1.
+        # 6. Demo scooter starts in Start Dock / Slot 1, docked through the
+        #    slot helpers (canonical vehicles.slot_id + mirror, class check).
         vehicle = await reset_demo_vehicle(session)
-
-        # The scooter occupies its physical dock slot.
-        start_slot = await session.get(DockSlot, START_SLOT_1_ID)
-        start_slot.is_occupied = True
-
-        # Keep all other demo slots free.
-        for slot_id in [START_SLOT_2_ID, DEST_SLOT_1_ID, DEST_SLOT_2_ID]:
-            slot = await session.get(DockSlot, slot_id)
-            slot.is_occupied = False
+        docks = DockRepository(session)
+        if vehicle.slot_id != START_SLOT_1_ID:
+            await docks.remove_vehicle(vehicle.id)
+            await docks.place_vehicle(vehicle.id, START_SLOT_1_ID)
+        for slot_id in [START_SLOT_1_ID, START_SLOT_2_ID, DEST_SLOT_1_ID, DEST_SLOT_2_ID]:
+            await docks.resync_slot_mirror(slot_id)
 
         await session.commit()
 

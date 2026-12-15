@@ -13,6 +13,7 @@ from app.ride.repository import RideRepository
 from app.ride.service import RideService
 from app.wallet.repository import WalletRepository
 from app.wallet.service import WalletService
+from tests.funding import fund_real
 from tests.dock.qr_frames import frame_with_qr, frame_without_qr, make_ride_jwt
 
 # These exercise the physical-hardware scan path, which is disabled by
@@ -95,9 +96,7 @@ async def _dock_user_and_service(db_session, redis_mock):
     user_id = uuid.uuid4()
     db_session.add(User(id=user_id, firebase_uid=f"uid-{user_id}", phone_number="+910000012345"))
     await db_session.flush()
-    await WalletService(WalletRepository(db_session), AuditLogRepository(db_session)).top_up(
-        user_id, 500.0
-    )
+    await fund_real(db_session, user_id, 500.0)
     svc = RideService(
         RideRepository(db_session),
         dock_repo,

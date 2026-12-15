@@ -11,6 +11,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from decimal import Decimal
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
@@ -30,7 +31,11 @@ from app.ride.repository import RideRepository
 from app.ride.service import RideService
 from app.wallet.repository import WalletRepository
 from app.wallet.service import WalletService
+from tests.funding import fund_real
 
+# Hardware path (POST /rides/confirm): enabled for these tests only; HARDWARE
+# rides are paid from REAL funds, hence fund_real().
+pytestmark = pytest.mark.usefixtures("hardware_enabled")
 
 @pytest_asyncio.fixture
 async def real_env(tmp_path, firebase_mock, redis_mock):
@@ -73,7 +78,7 @@ async def _scenario(real_env, *, fare: str | None, balance: float, dest_slots: i
         await docks.add_vehicle(VehicleCreate(qr_code="qr-1", battery_level=100, slot_id=slot.id))
         if fare:
             await DockPairFareRepository(s).create(a, b, Decimal(fare), "INR", True)
-        await WalletService(WalletRepository(s)).top_up(user_id, balance)
+        await fund_real(s, user_id, balance)
         await s.commit()
 
         svc = RideService(
@@ -125,7 +130,7 @@ async def test_successful_end_commits_everything_and_survives_replay(real_env):
     assert replay.status_code == 200 and replay.json()["data"]["id"] == first.json()["data"]["id"]
 
     stored, occupied, vehicle, debits = await _state(factory, ride.id, b)
-    assert stored.status == "COMPLETED" and stored.fare_amount == 20.0
+    assert stored.status == "COMPLETED" and stored.fare_paise == 2000 and stored.activation_source == "HARDWARE"
     assert occupied == 1 and vehicle.status == "AVAILABLE" and vehicle.slot_id is not None
     assert debits == 1
 

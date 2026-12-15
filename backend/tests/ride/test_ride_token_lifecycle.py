@@ -31,7 +31,11 @@ from app.ride.repository import RideRepository
 from app.ride.service import RideService
 from app.wallet.repository import WalletRepository
 from app.wallet.service import WalletService
+from tests.funding import fund_real
 
+# Hardware path (POST /rides/confirm): enabled for these tests only; HARDWARE
+# rides are paid from REAL funds, hence fund_real().
+pytestmark = pytest.mark.usefixtures("hardware_enabled")
 
 async def _make_dock(db_session, with_vehicle=True, name="Lifecycle Dock"):
     dock_repo = DockRepository(db_session)
@@ -53,9 +57,7 @@ async def _make_user(db_session):
         User(id=user_id, firebase_uid=f"uid-{user_id}", phone_number=f"+91{user_id.int % 10**10:010d}")
     )
     await db_session.flush()
-    await WalletService(WalletRepository(db_session), AuditLogRepository(db_session)).top_up(
-        user_id, 500.0
-    )
+    await fund_real(db_session, user_id, 500.0)
     return user_id
 
 

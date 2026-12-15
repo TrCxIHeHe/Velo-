@@ -17,7 +17,11 @@ from app.ride.repository import RideRepository
 from app.ride.service import RideService
 from app.wallet.repository import WalletRepository
 from app.wallet.service import WalletService
+from tests.funding import fund_real
 
+# Hardware path (POST /rides/confirm): enabled for these tests only; HARDWARE
+# rides are paid from REAL funds, hence fund_real().
+pytestmark = pytest.mark.usefixtures("hardware_enabled")
 
 async def _setup_dock_with_vehicle(db_session):
     dock_repo = DockRepository(db_session)
@@ -57,7 +61,7 @@ async def test_full_ride_lifecycle_settles_fare_and_notifies(db_session):
     await db_session.flush()
 
     wallet_service = WalletService(WalletRepository(db_session), AuditLogRepository(db_session))
-    await wallet_service.top_up(user_id, 500.0)
+    await fund_real(db_session, user_id, 500.0)
 
     firebase_mock = MagicMock()
     firebase_mock.send_push.return_value = False  # no device token registered anyway
@@ -73,6 +77,7 @@ async def test_full_ride_lifecycle_settles_fare_and_notifies(db_session):
     # Pricing is fixed per directed dock pair and must be configured explicitly
     # (no fallback formula, same-dock return is not allowed).
     from decimal import Decimal
+
     from app.pricing.repository import DockPairFareRepository
 
     dest = await DockService(DockRepository(db_session), VehicleRepository(db_session)).create_dock(

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:scooter/core/widgets/app_button.dart';
+import 'package:scooter/core/widgets/demo_badge.dart';
 import 'package:scooter/core/widgets/state_view.dart';
 import 'package:scooter/core/utils/money.dart';
 import 'package:scooter/features/dock/domain/models/dock.dart';
@@ -35,6 +36,8 @@ class _QrUnlockScreenState extends ConsumerState<QrUnlockScreen>
   Timer? _pollTimer;
   String? _error;
   Dock? _destination;
+  bool _startingDemo = false;
+  String? _demoError;
 
   /// Absolute moment after which the QR must no longer be shown as valid.
   ///
@@ -191,6 +194,31 @@ class _QrUnlockScreenState extends ConsumerState<QrUnlockScreen>
     }
   }
 
+  /// unlock_mode=SIMULATED: the owner starts the ride; nothing is unlocked
+  /// physically. The server records activation_source=SIMULATED.
+  Future<void> _startDemoRide() async {
+    final token = _token;
+    if (token == null || _startingDemo) return;
+    setState(() {
+      _startingDemo = true;
+      _demoError = null;
+    });
+    try {
+      final ride = await _rideRepo.simulateUnlock(token.rideId);
+      if (!mounted) return;
+      if (ride.isActive) {
+        _onConfirmed();
+      } else {
+        setState(() => _demoError = 'The demo ride could not be started.');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _demoError = e.toString());
+    } finally {
+      if (mounted) setState(() => _startingDemo = false);
+    }
+  }
+
   void _onConfirmed() {
     _pollTimer?.cancel();
     _countdownTimer?.cancel();
@@ -313,6 +341,7 @@ class _QrUnlockScreenState extends ConsumerState<QrUnlockScreen>
           ),
         );
       case _Status.showing:
+        if (_token!.isSimulated) return _buildDemoStart();
         final scheme = Theme.of(context).colorScheme;
         return Padding(
           padding: const EdgeInsets.all(24),
@@ -370,6 +399,48 @@ class _QrUnlockScreenState extends ConsumerState<QrUnlockScreen>
           ),
         );
     }
+  }
+
+  /// Demo dock: no QR. A button starts the simulated ride before the token
+  /// expires.
+  Widget _buildDemoStart() {
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const DemoBadge(key: Key('demo-ride-badge'), label: 'Demo ride'),
+          const SizedBox(height: 16),
+          Text(
+            'This is a demo dock. Starting the ride is simulated — '
+            'no scooter is physically unlocked.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+          const SizedBox(height: 24),
+          PrimaryButton(
+            key: const Key('start-demo-ride'),
+            label: 'Start demo ride (simulated)',
+            loading: _startingDemo,
+            onPressed: _startingDemo ? null : _startDemoRide,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Valid for $_secondsRemaining s',
+            style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+          ),
+          if (_demoError != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _demoError!,
+              key: const Key('demo-ride-error'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildPlan() {
@@ -434,12 +505,25 @@ class _QrUnlockScreenState extends ConsumerState<QrUnlockScreen>
                 ),
               ],
             )
-          else
+          else ...[
             Text(
-              '${formatMoney(quote!.fareAmount, quote.currency)} estimated fare',
+              '${formatMoney(quote!.fareAmount, quote.currency)} estimated fare'
+              '${quote.paidFromDemoCredit ? ' · paid from demo credit' : ''}',
               key: const Key('pre-ride-fare'),
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
+            if (quote.sufficientBalance == false)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  quote.paidFromDemoCredit
+                      ? 'Your demo credit may not cover this fare.'
+                      : 'Your wallet balance may not cover this fare.',
+                  key: const Key('pre-ride-balance-warning'),
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
           const SizedBox(height: 24),
           PrimaryButton(
             key: const Key('start-ride-button'),

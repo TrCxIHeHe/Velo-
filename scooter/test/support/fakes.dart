@@ -7,6 +7,7 @@ import 'package:scooter/features/ride/domain/models/ride.dart';
 import 'package:scooter/features/ride/domain/models/ride_token.dart';
 import 'package:scooter/features/ride/domain/ride_repository.dart';
 import 'package:scooter/features/wallet/domain/models/razorpay_order.dart';
+import 'package:scooter/features/wallet/domain/models/simulated_order.dart';
 import 'package:scooter/features/wallet/domain/models/wallet.dart';
 import 'package:scooter/features/wallet/domain/models/wallet_transaction.dart';
 import 'package:scooter/features/wallet/domain/wallet_repository.dart';
@@ -160,8 +161,25 @@ class FakeRideRepository implements RideRepository {
   }
 
   @override
-  Future<RideToken> requestToken(String dockId, {String? destinationDockId}) =>
-      throw UnimplementedError();
+  Future<RideToken> requestToken(String dockId, {String? destinationDockId}) async {
+    tokenRequests.add(dockId);
+    final token = nextToken;
+    if (token == null) throw UnimplementedError();
+    return token;
+  }
+
+  RideToken? nextToken;
+  final List<String> tokenRequests = [];
+  final List<String> simulateUnlockCalls = [];
+  Future<Ride> Function(String rideId)? onSimulateUnlock;
+
+  @override
+  Future<Ride> simulateUnlock(String rideId) {
+    simulateUnlockCalls.add(rideId);
+    final handler = onSimulateUnlock;
+    if (handler == null) throw UnimplementedError();
+    return handler(rideId);
+  }
 
   @override
   Future<FareQuote> getPreRideFareQuote(
@@ -180,9 +198,15 @@ class FakeWalletRepository implements WalletRepository {
     int limit = 20,
   }) async => throw StateError('offline in tests');
   @override
-  Future<Wallet> topUp(double amount, {String? referenceId}) async =>
+  Future<RazorpayOrder> createRazorpayOrder(int amountPaise) async =>
       throw StateError('offline in tests');
   @override
-  Future<RazorpayOrder> createRazorpayOrder(double amount) async =>
+  Future<SimulatedOrder> createSimulatedOrder(int amountPaise) async =>
+      throw StateError('offline in tests');
+  @override
+  Future<SimulatedConfirmation> confirmSimulatedOrder(String orderId) async =>
+      throw StateError('offline in tests');
+  @override
+  Future<SimulatedOrder> getSimulatedOrder(String orderId) async =>
       throw StateError('offline in tests');
 }

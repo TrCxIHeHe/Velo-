@@ -51,6 +51,16 @@ class RideRemoteDataSource {
 
   /// Cancels a PENDING ride (e.g. the user left the QR screen). Idempotent on
   /// the server for rides that are already CANCELLED/EXPIRED.
+  /// Owner-only SIMULATED activation at a demo dock (no physical unlock).
+  Future<Ride> simulateUnlock(String rideId) async {
+    try {
+      final r = await _dio.post('${ApiConstants.rides}/$rideId/simulate-unlock');
+      return Ride.fromJson(r.data['data'] as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw _map(e);
+    }
+  }
+
   Future<Ride> cancelRide(String rideId) async {
     try {
       final r = await _dio.post('${ApiConstants.rides}/$rideId/cancel');

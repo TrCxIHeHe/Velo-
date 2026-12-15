@@ -10,6 +10,36 @@ Status: Approved
 
 ---
 
+# Stage 1: as implemented (authoritative for the running code)
+
+The sections after this one describe the **target design** (RESERVED, IN_USE, DOCKING, CHARGING and so on). The code implements the smaller model below. Migration `20261212_0003` enforces it with database CHECKs.
+
+## States
+`AVAILABLE`, `IN_RIDE` and `MAINTENANCE` (`ck_vehicles_status`). `battery_level` must be between 0 and 100 (`ck_vehicles_battery_range`).
+
+| From | To | Trigger |
+|---|---|---|
+| AVAILABLE | IN_RIDE | Ride activation (the vehicle leaves its slot in the same transaction) |
+| IN_RIDE | AVAILABLE | Ride end or admin recovery (placed into a free slot at the end dock) |
+| any | MAINTENANCE / AVAILABLE | Admin `PATCH /docks/vehicles/{id}`, validated status |
+
+An ACTIVE ride's vehicle is always `IN_RIDE` with no slot. `scripts/audit_invariants.py` checks this in both directions.
+
+## Slots: canonical relation and mirror
+- **Canonical occupancy is `vehicles.slot_id`** (UNIQUE). A slot is free exactly when no vehicle has that `slot_id`.
+- `dock_slots.is_occupied` is a **compatibility mirror**. Only the slot helpers write it (`DockRepository.place_vehicle` / `remove_vehicle` and their `*_locked` variants), in the same transaction. Migration `_0003` re-synchronised it once.
+- `(dock_id, slot_number)` is UNIQUE.
+
+## Inventory class (`is_demo`)
+- Docks and vehicles each carry an admin-only `is_demo`.
+- A vehicle may be placed only in a dock of the **same class** (409 `INVENTORY_CLASS_MISMATCH`).
+- Reclassification never cascades:
+  - a dock changes class only while it holds no vehicle and no open ride starts or ends there;
+  - a vehicle changes class only while undocked and not in an open ride (409 `*_RECLASSIFY_CONFLICT`).
+- Stage 1 production rides happen only with demo docks and demo vehicles.
+
+---
+
 # Purpose
 
 Defines the lifecycle of a scooter.

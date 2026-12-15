@@ -41,16 +41,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlalchemy import desc, select
 
 from app.database import AsyncSessionFactory
-from app.models.dock import DockSlot
+from app.dock.repository import DockRepository  # noqa: E402
 from app.models.ride import Ride
 from app.models.user import User
 from app.models.vehicle import Vehicle
-
+from scripts._dev_only import refuse_outside_development  # noqa: E402
 
 DEFAULT_PHONE = "+919876500000"
 
 
 async def cancel_stuck_ride(phone: str) -> None:
+    refuse_outside_development()
     async with AsyncSessionFactory() as session:
         user_result = await session.execute(
             select(User).where(User.phone_number == phone)
@@ -86,15 +87,12 @@ async def cancel_stuck_ride(phone: str) -> None:
                 print(f"  Vehicle:    {vehicle.id}")
                 print(f"  Slot ID:    {vehicle.slot_id}")
 
-                # If the vehicle is still assigned to a dock slot, make
-                # that slot available again.
+                # Undock through the slot helper (canonical + mirror).
                 if vehicle.slot_id is not None:
-                    slot = await session.get(DockSlot, vehicle.slot_id)
-                    if slot is not None:
-                        slot.is_occupied = False
-                        print(f"  Released slot: {slot.id}")
+                    released = vehicle.slot_id
+                    await DockRepository(session).remove_vehicle(vehicle.id)
+                    print(f"  Released slot: {released}")
 
-                vehicle.slot_id = None
                 vehicle.status = "AVAILABLE"
                 print("  Vehicle status -> AVAILABLE")
                 print("  Vehicle slot   -> None")

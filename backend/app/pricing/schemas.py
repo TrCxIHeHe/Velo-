@@ -59,5 +59,11 @@ class FareQuoteResponse(BaseModel):
     currency: str
     pricing_strategy: str
     pricing_reference_id: uuid.UUID | None = None
+    fare_paise: int | None = None
+    # Legacy: the wallet AGGREGATE in rupees (display only).
     wallet_balance: Money | None = None
+    # The fund this trip would be paid from (SIMULATED at demo docks, REAL at
+    # real docks) and that fund's balance; sufficient_balance uses ONLY this.
+    funding_fund_type: str | None = None
+    wallet_balance_paise: int | None = None
     sufficient_balance: bool | None = None

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:scooter/core/widgets/demo_badge.dart';
 import 'package:scooter/core/errors/app_exception.dart';
 import 'package:scooter/core/utils/money.dart';
 import 'package:scooter/core/widgets/app_button.dart';
@@ -217,6 +218,13 @@ class _RideTrackingScreenState extends ConsumerState<RideTrackingScreen> {
         appBar: AppBar(
           title: const Text('Ride'),
           automaticallyImplyLeading: false,
+          actions: [
+            if (rideAsync.valueOrNull?.isSimulated ?? false)
+              const Padding(
+                padding: EdgeInsets.only(right: 16),
+                child: Center(child: DemoBadge(key: Key('ride-demo-badge'), label: 'Demo ride')),
+              ),
+          ],
           leading: widget.standalone
               ? IconButton(
                   key: const Key('ride-back'),
@@ -552,7 +560,9 @@ class _FareSection extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
-              'Your wallet balance may not cover this fare. Top up before ending.',
+              quote.paidFromDemoCredit
+                  ? 'Your demo credit may not cover this fare. Add demo credit before ending.'
+                  : 'Your wallet balance may not cover this fare. Top up before ending.',
               key: const Key('fare-balance-warning'),
               style: TextStyle(fontSize: 12, color: scheme.error),
             ),

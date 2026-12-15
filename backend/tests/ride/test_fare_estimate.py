@@ -147,7 +147,7 @@ async def test_token_persists_accepted_quote_and_completion_uses_it(client, worl
         world.user_id, a, destination_dock_id=b
     )
     await db_session.commit()
-    ride = await world.service().confirm_ride(token.ride_token, a)
+    ride = await world.service().simulate_unlock(world.user_id, token.ride_id)
     await db_session.commit()
 
     # Changing the tariff after acceptance must not change the agreed fare.

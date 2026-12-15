@@ -15,7 +15,11 @@ from app.ride.repository import RideRepository
 from app.ride.service import RideService
 from app.wallet.repository import WalletRepository
 from app.wallet.service import WalletService
+from tests.funding import fund_real
 
+# Hardware path (POST /rides/confirm): enabled for these tests only; HARDWARE
+# rides are paid from REAL funds, hence fund_real().
+pytestmark = pytest.mark.usefixtures("hardware_enabled")
 
 async def _setup_dock_with_vehicle(db_session):
     dock_repo = DockRepository(db_session)
@@ -52,7 +56,7 @@ async def test_second_confirm_of_same_token_is_rejected(db_session, redis_mock):
     from app.models.user import User
     db_session.add(User(id=user_id, firebase_uid=f"uid-{user_id}", phone_number="+910000099999"))
     await db_session.flush()
-    await WalletService(WalletRepository(db_session), AuditLogRepository(db_session)).top_up(user_id, 500.0)
+    await fund_real(db_session, user_id, 500.0)
 
     ride_service = _build_ride_service(db_session, redis_mock)
     token_result = await ride_service.request_ride_token(user_id, dock_id)
@@ -81,9 +85,7 @@ async def test_concurrent_confirms_of_same_token_only_one_succeeds(engine, redis
         from app.models.user import User
         setup_session.add(User(id=user_id, firebase_uid=f"uid-{user_id}", phone_number="+910000088888"))
         await setup_session.commit()
-        await WalletService(WalletRepository(setup_session), AuditLogRepository(setup_session)).top_up(
-            user_id, 500.0
-        )
+        await fund_real(setup_session, user_id, 500.0)
         await setup_session.commit()
 
         token_result = await _build_ride_service(setup_session, redis_mock).request_ride_token(

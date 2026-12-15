@@ -31,9 +31,8 @@ class RazorpayGateway:
             self._client = razorpay.Client(auth=(self.key_id, self.key_secret))
         return self._client
 
-    def create_order(self, amount_rupees: float, receipt: str, notes: dict) -> dict:
-        """Amount is converted to paise (Razorpay's smallest currency unit)."""
-        amount_paise = int(round(amount_rupees * 100))
+    def create_order(self, amount_paise: int, receipt: str, notes: dict) -> dict:
+        """Amount in paise (Razorpay's smallest currency unit); no float math."""
         return self.client.order.create({
             "amount": amount_paise,
             "currency": "INR",

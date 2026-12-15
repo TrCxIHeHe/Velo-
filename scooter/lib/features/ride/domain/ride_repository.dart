@@ -7,6 +7,7 @@ abstract interface class RideRepository {
   Future<Ride?> getActiveRide();
   Future<RideToken> requestToken(String dockId, {String? destinationDockId});
   Future<Ride> cancelRide(String rideId);
+  Future<Ride> simulateUnlock(String rideId);
   Future<Ride> endRide(String rideId, String dockId);
   Future<FareQuote> getFareQuote(String rideId, String destinationDockId);
   Future<FareQuote> acceptFareQuote(String rideId, String destinationDockId);

@@ -4,7 +4,9 @@ import pytest
 from sqlalchemy import select, update
 
 from app.core.exceptions import (
-    FareNotConfiguredError, InsufficientBalanceError, RideInvalidStateError,
+    FareNotConfiguredError,
+    InsufficientBalanceError,
+    RideInvalidStateError,
     SameDockReturnNotAllowedError,
 )
 from app.models import AuditLog, Ride
@@ -30,9 +32,9 @@ async def test_final_fare_is_the_configured_pair_fare_and_matches_the_debit(worl
     assert ended.started_at and ended.ended_at and ended.duration_seconds is not None
 
     debits = await world.debits()
-    assert len(debits) == 1 and debits[0].amount == ended.fare_amount
+    assert len(debits) == 1 and debits[0].amount_paise == round(ended.fare_amount * 100) == ended.fare_paise
     assert await world.balance() == pytest.approx(100.0 - 20.5)
-    assert debits[0].balance_after == pytest.approx(79.5)
+    assert debits[0].balance_after_paise == 7950 and debits[0].fund_type == "SIMULATED"
 
     # scooter parked in a destination slot, origin slot freed
     assert await world.occupied(b) == 1 and await world.occupied(a) == 0
@@ -52,6 +54,7 @@ async def test_both_directions_are_priced_independently(world):
 
 async def test_duration_is_recorded_but_does_not_drive_the_fare(world, db_session):
     from datetime import timedelta
+
     from app.core.timeutil import naive_utcnow
 
     a, b, ride = await _setup(world, fare="20.00")
@@ -109,9 +112,7 @@ async def test_destination_filled_between_quote_and_completion(client, world):
     )
     assert est.status_code == 200                       # looked fine at quote time
 
-    slot = (await world.slots(b))[0]                    # someone else docks there
-    slot.is_occupied = True
-    await world.db.commit()
+    await world.park_other_vehicle(b)                   # someone else docks there
 
     r = await client.post(f"/api/v1/rides/{ride.id}/end", headers=world.headers, json={"dock_id": str(b)})
     assert r.status_code == 400 and r.json()["error"]["code"] == "DOCK_FULL"

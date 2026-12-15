@@ -8,13 +8,19 @@ import uuid
 from app.audit.repository import AuditLogRepository
 from app.config import settings
 from app.core.exceptions import (
-    DockNotFoundError, DockPairFareAlreadyExistsError, DockPairFareNotFoundError,
+    DockNotFoundError,
+    DockPairFareAlreadyExistsError,
+    DockPairFareNotFoundError,
     InvalidFarePairError,
 )
 from app.dock.repository import DockRepository
 from app.pricing.fixed_pair import STRATEGY_FIXED_DOCK_PAIR, FixedDockPairStrategy
 from app.pricing.repository import DockPairFareRepository
-from app.pricing.schemas import DockPairFareCreate, DockPairFareResponse, DockPairFareUpdate
+from app.pricing.schemas import (
+    DockPairFareCreate,
+    DockPairFareResponse,
+    DockPairFareUpdate,
+)
 from app.pricing.strategy import FareResult, PricingContext, PricingStrategy
 
 

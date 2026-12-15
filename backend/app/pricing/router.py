@@ -7,8 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.repository import AuditLogRepository
 from app.auth.dependencies import CurrentUser, require_role
-from app.core.exceptions import AppException
-from app.core.response import error_response, success_response
+from app.core.response import success_response
 from app.database import get_db
 from app.dock.repository import DockRepository
 from app.pricing.repository import DockPairFareRepository
@@ -31,11 +30,8 @@ PricingServiceDep = Annotated[PricingService, Depends(get_pricing_service)]
 
 @router.post("")
 async def create_fare(body: DockPairFareCreate, admin: CurrentUser, service: PricingServiceDep):
-    try:
-        fare = await service.create_fare(body, admin.id)
-        return success_response(fare.model_dump(mode="json"), status_code=201)
-    except AppException as exc:
-        return error_response(exc.code, exc.message, exc.http_status)
+    fare = await service.create_fare(body, admin.id)
+    return success_response(fare.model_dump(mode="json"), status_code=201)
 
 
 @router.get("")
@@ -56,18 +52,12 @@ async def list_fares(
 
 @router.get("/{fare_id}")
 async def get_fare(fare_id: uuid.UUID, service: PricingServiceDep):
-    try:
-        return success_response((await service.get_fare(fare_id)).model_dump(mode="json"))
-    except AppException as exc:
-        return error_response(exc.code, exc.message, exc.http_status)
+    return success_response((await service.get_fare(fare_id)).model_dump(mode="json"))
 
 
 @router.patch("/{fare_id}")
 async def update_fare(
     fare_id: uuid.UUID, body: DockPairFareUpdate, admin: CurrentUser, service: PricingServiceDep
 ):
-    try:
-        fare = await service.update_fare(fare_id, body, admin.id)
-        return success_response(fare.model_dump(mode="json"))
-    except AppException as exc:
-        return error_response(exc.code, exc.message, exc.http_status)
+    fare = await service.update_fare(fare_id, body, admin.id)
+    return success_response(fare.model_dump(mode="json"))

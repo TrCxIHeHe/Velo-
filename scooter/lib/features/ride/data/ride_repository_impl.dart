@@ -23,6 +23,9 @@ class RideRepositoryImpl implements RideRepository {
   Future<Ride> cancelRide(String rideId) => _remote.cancelRide(rideId);
 
   @override
+  Future<Ride> simulateUnlock(String rideId) => _remote.simulateUnlock(rideId);
+
+  @override
   Future<Ride> endRide(String rideId, String dockId) =>
       _remote.endRide(rideId, dockId);
 

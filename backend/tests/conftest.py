@@ -109,6 +109,26 @@ def hardware_enabled(monkeypatch):
     return settings
 
 
+@pytest.fixture
+def razorpay_enabled(monkeypatch):
+    """Stage-3 settings for the RETAINED Razorpay tests only.
+
+    The config validator would refuse these values (prerequisites are not
+    implemented), so they are patched onto the validated settings object, and
+    the prerequisite set is patched so real_payments_ready() is true for the
+    test. Nothing outside the test is affected.
+    """
+    from app.config import settings
+    from app.core import capabilities
+
+    monkeypatch.setattr(capabilities, "IMPLEMENTED_PREREQUISITES", capabilities.REAL_PAYMENT_PREREQUISITES)
+    monkeypatch.setattr(settings, "RELEASE_STAGE", 3)
+    monkeypatch.setattr(settings, "REAL_PAYMENT_RELEASE_APPROVAL_ID", "TEST-ONLY")
+    monkeypatch.setattr(settings, "PAYMENTS_PROVIDER", "razorpay")
+    assert capabilities.real_payments_ready(settings)
+    return settings
+
+
 # ── DB engine — fresh in-memory SQLite per test function ─────────────────────
 
 @pytest_asyncio.fixture(scope="function")
@@ -167,7 +187,14 @@ def redis_mock():
 @pytest_asyncio.fixture(scope="function")
 async def client(db_session, firebase_mock, redis_mock) -> AsyncGenerator[AsyncClient, None]:
     async def _override_get_db():
-        yield db_session
+        # Mirrors app.database.get_db: commit on success, roll back on any
+        # error, so tests see exactly what production would persist.
+        try:
+            yield db_session
+            await db_session.commit()
+        except Exception:
+            await db_session.rollback()
+            raise
 
     app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_firebase_service] = lambda: firebase_mock
@@ -266,8 +293,17 @@ async def admin_headers(client: AsyncClient, firebase_mock, db_session: AsyncSes
 
 # ── Ride / pricing world builder (see tests/world.py) ────────────────────────
 
+@pytest.fixture
+def simulator_enabled(monkeypatch):
+    """Turn on the dock simulator (owner-only simulated unlock at demo docks)."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "DOCK_SIMULATOR_ENABLED", True)
+    return settings
+
+
 @pytest_asyncio.fixture
-async def world(client, db_session, auth_headers, redis_mock):
+async def world(client, db_session, auth_headers, redis_mock, simulator_enabled):
     from tests.world import World
 
     me = (await client.get("/api/v1/auth/me", headers=auth_headers)).json()["data"]

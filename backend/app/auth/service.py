@@ -89,53 +89,80 @@ class AuthService:
     # ── Refresh ───────────────────────────────────────────────────────────────
 
     async def refresh(self, raw_refresh_token: str, device_id: str | None = None) -> TokenPairResponse:
+        """Rotate a refresh token (S-H10).
+
+        ``consume()`` is one conditional UPDATE, so a token rotates at most
+        once even under concurrent requests. When it does not match, the
+        stored row is classified:
+
+        | case                                         | result                         |
+        |----------------------------------------------|--------------------------------|
+        | not found                                    | AUTH_REFRESH_INVALID           |
+        | bound token, X-Device-Id missing             | AUTH_REFRESH_INVALID (no kill) |
+        | bound token, different device                | family revoked, REUSE          |
+        | unrevoked but expired                        | AUTH_REFRESH_EXPIRED           |
+        | rotated <= REFRESH_REUSE_GRACE_SECONDS ago,  | AUTH_REFRESH_REUSE, family     |
+        |   same device (a concurrent loser)           |   kept (no tokens issued)      |
+        | any other revoked token                      | family revoked, REUSE          |
+
+        Family revocation is committed explicitly before raising, so it
+        survives the request's rollback.
+        """
         token_hash = hash_token(raw_refresh_token)
-        record = await self.token_repo.find_by_hash(token_hash)
-
+        now = _utcnow()
+        record = await self.token_repo.consume(token_hash, device_id, now)
         if record is None:
-            raise RefreshTokenInvalidError()
-
-        if record.revoked:
-            # Revoked token presented → replay attack signal.
-            # Revoke the entire family to force re-authentication on all devices.
-            await self.token_repo.revoke_family(record.family_id)
-            raise RefreshTokenReuseError()
-
-        # Device binding: if the token was issued with a device id and the
-        # caller presents a *different* one, treat it exactly like reuse —
-        # a stolen refresh token being replayed from another device. Only
-        # enforced when both sides actually have a value, so tokens issued
-        # before this feature (or callers that don't send X-Device-Id)
-        # keep working.
-        if record.device_id is not None and device_id is not None and record.device_id != device_id:
-            await self.token_repo.revoke_family(record.family_id)
-            raise RefreshTokenReuseError()
-
-        # Normalise both sides to naive UTC before comparing.
-        if _strip_tz(record.expires_at) < _utcnow():
-            raise RefreshTokenExpiredError()
+            await self._refuse_refresh(token_hash, device_id, now)
 
         user = await self.user_repo.find_by_id(record.user_id)
         if not user or not user.is_active:
-            raise UserDeactivatedError()
+            raise UserDeactivatedError()  # rollback un-consumes the token
 
-        # Rotate: revoke old record, issue new token in the same family,
-        # carrying the device id forward (or attaching one for the first
-        # time if the record didn't have one yet).
-        await self.token_repo.revoke(record.id)
+        # New token in the same family and transaction; carry the device id
+        # forward (or bind it now if the old token was unbound).
         raw_new = generate_raw_token()
-        new_expires_at = _utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
         await self.token_repo.create(
             user.id,
             hash_token(raw_new),
-            new_expires_at,
+            now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
             record.family_id,
             device_id=record.device_id or device_id,
         )
-
         access_token = self.jwt.create_access_token(user.id, user.role)
         await self.audit_repo.log(user.id, "TOKEN_REFRESH", "refresh_token", str(record.id))
         return TokenPairResponse(access_token=access_token, refresh_token=raw_new)
+
+    async def _refuse_refresh(self, token_hash: str, device_id: str | None, now: datetime) -> None:
+        record = await self.token_repo.find_by_hash(token_hash)
+        if record is None:
+            raise RefreshTokenInvalidError()
+        if record.device_id is not None and device_id is None:
+            # A bound token without its device header: refuse, but do not let
+            # a header-less request kill the legitimate session.
+            raise RefreshTokenInvalidError()
+        if record.device_id is not None and record.device_id != device_id:
+            await self._revoke_family(record, "REFRESH_DEVICE_MISMATCH")
+        if not record.revoked and _strip_tz(record.expires_at) <= now:
+            raise RefreshTokenExpiredError()
+        grace = timedelta(seconds=settings.REFRESH_REUSE_GRACE_SECONDS)
+        if (
+            record.rotated_at is not None
+            and now - _strip_tz(record.rotated_at) <= grace
+            and record.device_id == device_id
+        ):
+            # Same device, just after a successful rotation: almost always the
+            # client's own concurrent refresh. No tokens are issued; the
+            # family survives so the winner's token keeps working.
+            raise RefreshTokenReuseError()
+        await self._revoke_family(record, "REFRESH_TOKEN_REUSE")
+
+    async def _revoke_family(self, record, action: str) -> None:
+        await self.token_repo.revoke_family(record.family_id)
+        await self.audit_repo.log(record.user_id, action, "refresh_token", str(record.id))
+        # Explicit commit: the request fails with 401 and get_db() rolls back,
+        # but the family revocation must persist.
+        await self.token_repo.session.commit()
+        raise RefreshTokenReuseError()
 
     # ── Logout ────────────────────────────────────────────────────────────────
 

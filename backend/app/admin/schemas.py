@@ -1,10 +1,10 @@
-from app.core.timeutil import UTCDateTime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.core.timeutil import UTCDateTime
 
 # ── Dashboard / fleet / revenue stats ───────────────────────────────────────────
 
@@ -30,6 +30,10 @@ class RevenueStatsResponse(BaseModel):
     total_spent: Decimal
     total_refunded: Decimal
     net_platform_balance_held: Decimal  # money sitting in user wallets, a liability not revenue
+    # The four fields above count the REAL fund only (0 in Stage 1). Demo
+    # activity is reported here and is never revenue.
+    simulated_credits: Decimal = Decimal("0.00")
+    simulated_ride_debits: Decimal = Decimal("0.00")
 
 
 class UserStatsResponse(BaseModel):

@@ -18,18 +18,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from decimal import Decimal
+
 from sqlalchemy import select
 
+from app.audit.repository import AuditLogRepository
+from app.core.money import to_paise
 from app.database import AsyncSessionFactory
 from app.models.user import User
-from app.models.wallet import Wallet, WalletTransaction
-
+from app.wallet.funds import FUND_SIMULATED, SOURCE_ADMIN_ADJUSTMENT
+from app.wallet.repository import WalletRepository
+from app.wallet.service import WalletService
+from scripts._dev_only import refuse_outside_development
 
 DEFAULT_PHONE = "+919876500000"
 DEFAULT_AMOUNT = 1000.0
 
 
 async def top_up(phone: str, amount: float) -> None:
+    refuse_outside_development()
     if amount <= 0:
         raise ValueError("amount must be greater than 0")
 
@@ -42,44 +49,23 @@ async def top_up(phone: str, amount: float) -> None:
         if user is None:
             raise RuntimeError(f"No user found with phone {phone}")
 
-        wallet_result = await session.execute(
-            select(Wallet).where(Wallet.user_id == user.id)
+        # Demo credit through the real wallet service: SIMULATED fund only.
+        amount_paise = to_paise(Decimal(str(amount)))
+        service = WalletService(WalletRepository(session), AuditLogRepository(session))
+        wallet, transaction = await service.credit(
+            user.id, amount_paise, fund=FUND_SIMULATED, source=SOURCE_ADMIN_ADJUSTMENT,
+            reference_id=f"manual-topup:{uuid.uuid4()}", note="Development/test demo credit (simulated)",
         )
-        wallet = wallet_result.scalar_one_or_none()
-
-        if wallet is None:
-            wallet = Wallet(
-                user_id=user.id,
-                balance=0.0,
-                currency="INR",
-            )
-            session.add(wallet)
-            await session.flush()
-
-        old_balance = wallet.balance
-        wallet.balance = round(old_balance + amount, 2)
-
-        transaction = WalletTransaction(
-            wallet_id=wallet.id,
-            type="CREDIT",
-            source="TOPUP",
-            amount=amount,
-            balance_after=wallet.balance,
-            reference_id=f"manual-topup:{uuid.uuid4()}",
-            note="Development/test wallet top-up",
-        )
-        session.add(transaction)
-
         await session.commit()
 
-        print("Wallet top-up successful")
-        print(f"  User:       {user.name or '(unnamed)'}")
-        print(f"  Phone:      {user.phone_number}")
-        print(f"  Wallet ID:  {wallet.id}")
-        print(f"  Previous:   ₹{old_balance:.2f}")
-        print(f"  Top-up:     ₹{amount:.2f}")
-        print(f"  New balance:₹{wallet.balance:.2f}")
-        print(f"  Transaction:{transaction.id}")
+        print("Demo credit added (SIMULATED fund, not real money)")
+        print(f"  User:        {user.name or '(unnamed)'}")
+        print(f"  Phone:       {user.phone_number}")
+        print(f"  Wallet ID:   {wallet.id}")
+        print(f"  Credit:      {amount_paise} paise")
+        print(f"  Simulated:   {wallet.simulated_balance_paise} paise")
+        print(f"  Real:        {wallet.real_balance_paise} paise")
+        print(f"  Transaction: {transaction.id}")
 
 
 def main() -> None:

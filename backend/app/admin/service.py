@@ -7,7 +7,6 @@ from app.admin.repository import (
     AdminRideRepository,
     AdminUserRepository,
 )
-from app.audit.repository import AuditLogRepository
 from app.admin.schemas import (
     AuditLogListResponse,
     AuditLogResponse,
@@ -17,9 +16,19 @@ from app.admin.schemas import (
     UserListResponse,
     UserStatsResponse,
 )
+from app.audit.repository import AuditLogRepository
 from app.auth.schemas import UserResponse
 from app.core.exceptions import UserNotFoundError
+from app.core.money import paise_to_rupees
 from app.ride.schemas import RideListResponse, RideResponse
+from app.wallet.funds import (
+    FUND_REAL,
+    FUND_SIMULATED,
+    SOURCE_REFUND,
+    SOURCE_RIDE_FARE,
+    SOURCE_SIMULATED_TOPUP,
+    SOURCE_TOPUP,
+)
 
 
 class AdminService:
@@ -54,9 +63,18 @@ class AdminService:
         )
 
     async def get_revenue_stats(self) -> RevenueStatsResponse:
-        total_recharged = await self.stats_repo.wallet_repo.sum_by_source("TOPUP")
-        total_spent = await self.stats_repo.wallet_repo.sum_by_source("RIDE_FARE")
-        total_refunded = await self.stats_repo.wallet_repo.sum_by_source("REFUND")
+        # Revenue is REAL money only. Simulated (demo) credit is never revenue
+        # and is reported separately.
+        wallets = self.stats_repo.wallet_repo
+        total_recharged = paise_to_rupees(await wallets.sum_paise(source=SOURCE_TOPUP, fund=FUND_REAL, txn_type="CREDIT"))
+        total_spent = paise_to_rupees(await wallets.sum_paise(source=SOURCE_RIDE_FARE, fund=FUND_REAL, txn_type="DEBIT"))
+        total_refunded = paise_to_rupees(await wallets.sum_paise(source=SOURCE_REFUND, fund=FUND_REAL, txn_type="CREDIT"))
+        simulated_credits = paise_to_rupees(
+            await wallets.sum_paise(source=SOURCE_SIMULATED_TOPUP, fund=FUND_SIMULATED, txn_type="CREDIT")
+        )
+        simulated_ride_debits = paise_to_rupees(
+            await wallets.sum_paise(source=SOURCE_RIDE_FARE, fund=FUND_SIMULATED, txn_type="DEBIT")
+        )
         # Money still sitting in every wallet combined — a liability on the
         # platform's books, not revenue. Kept here because it's the one
         # figure finance/admins ask for immediately after "how much did we
@@ -67,6 +85,8 @@ class AdminService:
             total_spent=total_spent,
             total_refunded=total_refunded,
             net_platform_balance_held=net_held,
+            simulated_credits=simulated_credits,
+            simulated_ride_debits=simulated_ride_debits,
         )
 
     async def get_user_stats(self) -> UserStatsResponse:

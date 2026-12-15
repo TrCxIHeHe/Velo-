@@ -1,5 +1,6 @@
 import 'package:scooter/features/wallet/data/wallet_remote_datasource.dart';
 import 'package:scooter/features/wallet/domain/models/razorpay_order.dart';
+import 'package:scooter/features/wallet/domain/models/simulated_order.dart';
 import 'package:scooter/features/wallet/domain/models/wallet.dart';
 import 'package:scooter/features/wallet/domain/models/wallet_transaction.dart';
 import 'package:scooter/features/wallet/domain/wallet_repository.dart';
@@ -17,10 +18,18 @@ class WalletRepositoryImpl implements WalletRepository {
       _remote.listTransactions(skip: skip, limit: limit);
 
   @override
-  Future<Wallet> topUp(double amount, {String? referenceId}) =>
-      _remote.topUp(amount, referenceId: referenceId);
+  Future<RazorpayOrder> createRazorpayOrder(int amountPaise) =>
+      _remote.createRazorpayOrder(amountPaise);
 
   @override
-  Future<RazorpayOrder> createRazorpayOrder(double amount) =>
-      _remote.createRazorpayOrder(amount);
+  Future<SimulatedOrder> createSimulatedOrder(int amountPaise) =>
+      _remote.createSimulatedOrder(amountPaise);
+
+  @override
+  Future<SimulatedConfirmation> confirmSimulatedOrder(String orderId) =>
+      _remote.confirmSimulatedOrder(orderId);
+
+  @override
+  Future<SimulatedOrder> getSimulatedOrder(String orderId) =>
+      _remote.getSimulatedOrder(orderId);
 }
