@@ -31,7 +31,7 @@ Procedures: [production.md](../deployment/production.md) · Variables: [environm
 | `python scripts/verify_stage1_config.py --check-db` | prints `READY` | paste output: `____` |
 
 ## 3. Secrets (see secret-rotation.md)
-- [ ] The historical committed development key pair is **not** configured anywhere. A new key pair was generated on a trusted machine. Date: `____`
+- [ ] The historical committed development key pair is **not** configured anywhere. A new key pair was generated on the host as `/etc/velo/jwt_private_key` and `/etc/velo/jwt_public_key` (secret-rotation.md §1). `JWT_KEY_ID`: `____`. Date: `____`
 - [ ] `RIDE_TOKEN_SECRET` was generated fresh (≥ 32 bytes). Date: `____`
 - [ ] Database and Redis passwords were generated (`openssl rand -hex 32`). Date: `____`
 - [ ] Refresh tokens were revoked during the JWT rotation (`UPDATE refresh_tokens SET revoked = true …`). Row count: `____`
@@ -54,9 +54,13 @@ Procedures: [production.md](../deployment/production.md) · Variables: [environm
 - [ ] 3c. Dump copied off the instance to: `____`
 - [ ] 4. Data moved into the new stack, if migrating from the dev stack. Old stack and Adminer removed.
 - [ ] 5. `alembic upgrade 20261212_0003` (explicit target). Migration output saved, including the printed backup table names `legacy_backup_*_<ts>`: `____`
+- [ ] 5b. `LEGACY_TOPUP` check (production.md §13). Relabelled count printed by `_0002`: `____`. `LEGACY_TOPUP` rows: `____` (must equal it). Backup rows with `source = 'TOPUP'`: `____` (must equal it). `TOPUP` rows: `0`. Non-SIMULATED `LEGACY_TOPUP` rows: `0`.
 - [ ] 6. `scripts/money_reconciliation_report.py`: `fund_mismatches = 0` and `latest_aggregate_mismatches = 0`. JSON/CSV stored at `____`. **Sign-off (name, date):** `____`
 - [ ] 6b. `scripts/audit_invariants.py`: all checks `ok`. Output: `____`
-- [ ] 7. New backend up. `verify_stage1_config.py --check-db` reports READY. Health check passed. Allowlisted demo-user smoke test passed (§6 below).
+- [ ] 7. New backend up. `verify_stage1_config.py --check-db` (run with `$S`, production.md §4 step 6) reports READY. Health check passed.
+- [ ] 7a. First admin (production.md §11), only if none exists. User id: `____`. `ADMIN_BOOTSTRAP_PROMOTED` audit row present. Operator and ref: `____`
+- [ ] 7b. Demo inventory (production.md §12). Dock A id: `____`. Dock B id: `____`. Demo vehicles per dock: `____`. Fare ids A→B / B→A: `____`. `DOCK_SIMULATOR_ENABLED=true`, and `DEMO_USER_ALLOWLIST` set. `audit_invariants.py` all `ok`.
+- [ ] 7c. Allowlisted demo-user smoke test passed (§6 below).
 - [ ] 8. Maintenance off. Time: `____`
 
 ## 6. Smoke test (allowlisted demo user, while maintenance is still on)

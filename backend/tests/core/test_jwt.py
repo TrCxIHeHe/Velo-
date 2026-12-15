@@ -128,3 +128,75 @@ class TestKeyRotation:
             jwt_service.decode_access_token(issued)
         fresh = jwt_service.create_access_token(user_id, "USER")
         assert jwt_service.decode_access_token(fresh)["sub"] == str(user_id)
+
+
+# ── Strict RS256-only verification (alg confusion) ───────────────────────────
+# The verifier pins algorithms=["RS256"] and never trusts the token header.
+# These forge tokens by hand (python-jose itself refuses some of these keys
+# as HMAC secrets) so the checks do not depend on the library's own key
+# guards, including the DER-key gap in python-jose <= 3.5.0
+# (PYSEC-2026-4298 / GHSA-3qf3-8w2g-rqmx).
+
+def _b64url(raw: bytes) -> bytes:
+    import base64
+    return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+
+def _forge(claims: dict, header: dict, key: bytes | None) -> str:
+    """Build a compact JWS. ``key=None`` means an empty signature (alg=none)."""
+    import hashlib
+    import hmac
+    import json
+
+    def enc(obj):
+        return _b64url(json.dumps(obj, separators=(",", ":"), default=str).encode())
+
+    serializable = {k: (int(v.timestamp()) if hasattr(v, "timestamp") else v) for k, v in claims.items()}
+    signing_input = enc(header) + b"." + enc(serializable)
+    sig = b"" if key is None else _b64url(hmac.new(key, signing_input, hashlib.sha256).digest())
+    return (signing_input + b"." + sig).decode()
+
+
+def _public_key_der() -> bytes:
+    from cryptography.hazmat.primitives import serialization
+
+    from app.config import settings
+    public = serialization.load_pem_public_key(settings.JWT_PUBLIC_KEY.encode())
+    return public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+class TestRS256Only:
+    def test_verifier_pins_rs256_only(self):
+        from app.core import jwt as jwt_module
+        assert jwt_module._ACCESS_TOKEN_ALGORITHMS == ["RS256"]
+
+    @pytest.mark.parametrize("key_form", ["pem", "der"])
+    def test_hs256_signed_with_server_public_key_rejected(self, jwt_service, user_id, key_form):
+        """Classic alg confusion: HMAC keyed with the (public) verification key."""
+        from app.config import settings
+        key = settings.JWT_PUBLIC_KEY.encode() if key_form == "pem" else _public_key_der()
+        token = _forge(_claims(user_id), {"alg": "HS256", "typ": "JWT", "kid": settings.JWT_KEY_ID}, key)
+        with pytest.raises(InvalidTokenError):
+            jwt_service.decode_access_token(token)
+
+    @pytest.mark.parametrize("alg", ["none", "None", "NONE"])
+    def test_unsigned_alg_none_rejected(self, jwt_service, user_id, alg):
+        from app.config import settings
+        token = _forge(_claims(user_id), {"alg": alg, "typ": "JWT", "kid": settings.JWT_KEY_ID}, None)
+        with pytest.raises(InvalidTokenError):
+            jwt_service.decode_access_token(token)
+
+
+class TestRS256OnlyApi:
+    async def test_hs256_forged_admin_token_is_401(self, client, admin_headers):
+        """A real ADMIN works with its RS256 token; the same identity forged with
+        HS256 (keyed with the server's public key) is refused before any role check."""
+        from app.config import settings
+        ok = await client.get("/api/v1/admin/stats/dashboard", headers=admin_headers)
+        assert ok.status_code == 200
+        admin_id = jwt.get_unverified_claims(admin_headers["Authorization"].split()[1])["sub"]
+        claims = _claims(uuid.UUID(admin_id)) | {"role": "ADMIN"}
+        for key in (settings.JWT_PUBLIC_KEY.encode(), _public_key_der()):
+            forged = _forge(claims, {"alg": "HS256", "typ": "JWT", "kid": settings.JWT_KEY_ID}, key)
+            r = await client.get("/api/v1/admin/stats/dashboard", headers={"Authorization": f"Bearer {forged}"})
+            assert r.status_code == 401

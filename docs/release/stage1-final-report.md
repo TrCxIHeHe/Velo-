@@ -37,7 +37,7 @@
 | 11 | Release validation: verify script, API/domain/ADR docs, checklist, deferred list (S-H14) | Done | `stage1-step11-report.md` |
 
 ## Deviations that need attention
-1. **New ledger source `LEGACY_TOPUP`** (step 7).
+1. **New ledger source `LEGACY_TOPUP`** (step 7). **Approved by the project owner on 2026-12-15**; recorded in ADR-004 §8.
    - The plan's decision 6 (all legacy money becomes SIMULATED, including legacy `TOPUP` rows) contradicts its own CHECK `TOPUP → REAL`. `_0003` would always abort on real data.
    - Resolution: `_0002` relabels legacy `TOPUP` rows as `LEGACY_TOPUP`, which is SIMULATED-only and has its own CHECK. Neither rule is weakened, and the original source is kept in the backup tables.
 2. **The Stage 2 funding gap is still open.** HARDWARE rides can only be paid from REAL, which stays 0 until Stage 3. A decision is needed before any hardware is enabled; `stage1-deferred.md` has the details.

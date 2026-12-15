@@ -25,7 +25,7 @@ Every variable maps to a field of `Settings` in `backend/app/config.py`. The tem
 |---|---|---|---|
 | `JWT_PRIVATE_KEY` (secret) | PEM private signing key | none | Required (or `_FILE`). RSA, at least 2048 bits, and must match the public key. |
 | `JWT_PUBLIC_KEY` | PEM public verification key | none | Required (or `_FILE`) |
-| `JWT_PRIVATE_KEY_FILE` / `JWT_PUBLIC_KEY_FILE` | Paths to mounted PEM files (preferred) | — | Set the inline value or the file for each key, never both |
+| `JWT_PRIVATE_KEY_FILE` / `JWT_PUBLIC_KEY_FILE` | Paths to PEM files, for setups without a secrets directory. **Not used by the production compose file**, which supplies the keys as `/run/secrets/jwt_private_key` and `/run/secrets/jwt_public_key` through `SETTINGS_SECRETS_DIR`. | — | Set the inline value or the file for each key, never both |
 | `JWT_KEY_ID` | `kid` header. Tokens with any other `kid` are rejected. | `ephemeral-dev` or `dev` | Required. Change it on every rotation. |
 | `JWT_ALGORITHM` | Only `RS256` is accepted | `RS256` | — |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime | `15` | — |
@@ -85,11 +85,13 @@ A real capability is enabled only when **all** of these hold:
 Stage 1 production needs none of these, and setting them enables nothing.
 
 ## Generating secrets
-```bash
-# JWT key pair (mount as files under /etc/velo/, mode 0400)
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out jwt_private.pem
-openssl rsa -in jwt_private.pem -pubout -out jwt_public.pem
+In production every secret is a file under `/etc/velo` on the host, mounted at `/run/secrets/<name>` and loaded through `SETTINGS_SECRETS_DIR`. The files and their permissions are listed in `docs/deployment/production.md` §4 step 4: each file is mode `0444`, and `/etc/velo` is root-only with mode `0700`. Rotation is in `docs/runbooks/secret-rotation.md`. In production, do not use `JWT_PRIVATE_KEY_FILE` or `JWT_PUBLIC_KEY_FILE`; they are for setups without a secrets directory.
 
-# Ride token secret
-python -c "import secrets; print(secrets.token_urlsafe(48))"
+```bash
+# JWT key pair (production: run as root inside /etc/velo, exact file names)
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out jwt_private_key
+openssl rsa -in jwt_private_key -pubout -out jwt_public_key
+
+# Ride token secret (production: written to /etc/velo/ride_token_secret)
+python3 -c 'import secrets; print(secrets.token_urlsafe(48), end="")'
 ```

@@ -102,6 +102,29 @@ It can succeed only once per token, so a token **never rotates twice**, whatever
 - **The cost.** A thief replaying a stolen token *from the same device ID* within 10 s of the victim's rotation gets a 401 without triggering family revocation. They still receive no tokens.
 - **Client side.** The Flutter interceptor makes refresh single-flight (step 8), so this window is rarely exercised.
 
+### 8. Legacy top-ups become `LEGACY_TOPUP` (deviation from the plan)
+**Status:** Approved by the project owner on 2026-12-15. The implementation in migrations `_0002` and `_0003` stands as is.
+
+**The conflict.** Two decisions in the production plan contradict each other:
+- every pre-Stage-1 ledger row becomes SIMULATED, because its origin is unverified. This includes rows with `source = 'TOPUP'`, from the old free `/wallet/topup` and from `razorpay:*` webhooks;
+- `source = 'TOPUP'` must mean REAL money, enforced by the CHECK `ck_wallet_txn_topup_fund` in migration `_0003`.
+
+On any database that holds legacy top-ups, `_0003` would therefore always abort. The PostgreSQL migration test caught this.
+
+**Decision.** Keep both rules strict, and give the historical rows their own source:
+- `_0002` relabels every pre-existing `TOPUP` row as `LEGACY_TOPUP` and marks it SIMULATED. It prints the count. Amounts, balances and references are unchanged.
+- A new CHECK, `ck_wallet_txn_legacy_topup_fund`, makes `LEGACY_TOPUP` SIMULATED-only. The application never writes this source: it is in `FORBIDDEN_SOURCES`.
+- `TOPUP → REAL` stays strict for every new row. In Stage 1 no `TOPUP` row can be written at all.
+- The original source is preserved: `_0002` copies `wallet_transactions` to `legacy_backup_wallet_transactions_<UTC ts>` **before** relabelling, so the backup still says `TOPUP`. Stage 1 never alters or drops the backup tables, and operators must not change them.
+- `_0002`'s downgrade (development and test only) restores the label.
+
+**Rejected alternatives:**
+- **Weakening `ck_wallet_txn_topup_fund`**, for example to allow SIMULATED TOPUP rows created before a cut-off date. TOPUP would no longer reliably mean real money, and every revenue query would need the cut-off.
+- **Marking legacy top-ups REAL.** That credit was never reconciled against orders (see *Inferring REAL* below).
+- **Rewriting the backup tables to match.** They exist as untouched evidence of the pre-upgrade state.
+
+**Consequence.** Clients and reports must accept `LEGACY_TOPUP` as a ledger source. The API docs and the Flutter source enum include it. The operator check after the upgrade is in `docs/deployment/production.md` §13.
+
 ## Alternatives rejected
 - **A REAL→SIMULATED fallback, or "spend from either"**: rejected. It would let demo credit pay for real rides, and real money pay for demo rides.
 - **Making Redis mandatory and failing closed when it is down**: rejected. It turns a Redis outage into a ride outage without adding correctness, because the database CAS already guarantees one activation.
