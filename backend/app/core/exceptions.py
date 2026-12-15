@@ -185,6 +185,69 @@ class VehicleUnavailableError(AppException):
         return "No vehicle is currently available for assignment."
 
 
+class FareNotConfiguredError(AppException):
+    """No active fare exists for the requested origin → destination dock pair."""
+
+    code = "FARE_NOT_CONFIGURED"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return (
+            "No active fare is configured for this origin and destination dock. "
+            "An administrator must configure it (POST /api/v1/admin/dock-fares)."
+        )
+
+
+class SameDockReturnNotAllowedError(AppException):
+    code = "RIDE_SAME_DOCK_NOT_ALLOWED"
+    http_status = 400
+
+    def _default_message(self) -> str:
+        return "A ride cannot be ended at the dock it started from. Choose another dock."
+
+
+class CurrencyMismatchError(AppException):
+    code = "CURRENCY_MISMATCH"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "The fare currency does not match the wallet currency."
+
+
+class RideRecoveryError(AppException):
+    """A stuck ride cannot be recovered safely because its records disagree."""
+
+    code = "RIDE_RECOVERY_FAILED"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "The ride could not be recovered safely."
+
+
+class DockPairFareAlreadyExistsError(AppException):
+    code = "FARE_ALREADY_EXISTS"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "A fare already exists for this origin and destination dock. Update it instead."
+
+
+class DockPairFareNotFoundError(AppException):
+    code = "FARE_NOT_FOUND"
+    http_status = 404
+
+    def _default_message(self) -> str:
+        return "Dock-pair fare not found."
+
+
+class InvalidFarePairError(AppException):
+    code = "FARE_INVALID_PAIR"
+    http_status = 400
+
+    def _default_message(self) -> str:
+        return "Origin and destination docks must be different."
+
+
 # ── Wallet exceptions (Track B) ──────────────────────────────────────────────
 
 class WalletNotFoundError(AppException):
@@ -269,3 +332,181 @@ class InvalidWebhookSignatureError(AppException):
 
     def _default_message(self) -> str:
         return "Webhook signature verification failed."
+
+
+# ── Stage 1: capability gates, simulation, funds, inventory ───────────────────
+
+class HardwareDisabledError(AppException):
+    code = "HARDWARE_DISABLED"
+    http_status = 503
+
+    def _default_message(self) -> str:
+        return "Physical dock operations are disabled on this server."
+
+
+class PaymentsProviderDisabledError(AppException):
+    code = "PAYMENTS_PROVIDER_DISABLED"
+    http_status = 503
+
+    def _default_message(self) -> str:
+        return "Real payments are not enabled on this server."
+
+
+class PaymentsSimulationDisabledError(AppException):
+    code = "PAYMENTS_SIMULATION_DISABLED"
+    http_status = 503
+
+    def _default_message(self) -> str:
+        return "Simulated payments are not enabled on this server."
+
+
+class PaymentsSimulationForbiddenError(AppException):
+    code = "PAYMENTS_SIMULATION_FORBIDDEN"
+    http_status = 403
+
+    def _default_message(self) -> str:
+        return "This account is not permitted to use simulated payments."
+
+
+class PaymentAmountInvalidError(AppException):
+    code = "PAYMENT_AMOUNT_INVALID"
+    http_status = 400
+
+    def _default_message(self) -> str:
+        return "Payment amount is outside the permitted range."
+
+
+class PaymentDailyLimitExceededError(AppException):
+    code = "PAYMENT_DAILY_LIMIT_EXCEEDED"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "The daily simulated credit limit has been reached."
+
+
+class PaymentOrderNotFoundError(AppException):
+    code = "PAYMENT_ORDER_NOT_FOUND"
+    http_status = 404
+
+    def _default_message(self) -> str:
+        return "Payment order not found."
+
+
+class PaymentOrderExpiredError(AppException):
+    code = "PAYMENT_ORDER_EXPIRED"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "This payment order has expired. Create a new one."
+
+
+class PaymentOrderInvalidStateError(AppException):
+    code = "PAYMENT_ORDER_INVALID_STATE"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "This payment order cannot be confirmed."
+
+
+class WalletTopUpDisabledError(AppException):
+    code = "WALLET_TOPUP_DISABLED"
+    http_status = 410
+
+    def _default_message(self) -> str:
+        return "Direct top-up is disabled. Use /api/v1/payments/simulated/orders."
+
+
+class WalletRealFundsDisabledError(AppException):
+    code = "WALLET_REAL_FUNDS_DISABLED"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "Real-money wallet funds cannot be credited until verified payment settlement is enabled."
+
+
+class WalletFundMismatchError(AppException):
+    code = "WALLET_FUND_MISMATCH"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "This transaction source cannot use the requested fund."
+
+
+class RideSimulatorDisabledError(AppException):
+    code = "RIDE_SIMULATOR_DISABLED"
+    http_status = 503
+
+    def _default_message(self) -> str:
+        return "Simulated ride unlock is not enabled on this server."
+
+
+class RideSimulationForbiddenError(AppException):
+    code = "RIDE_SIMULATION_FORBIDDEN"
+    http_status = 403
+
+    def _default_message(self) -> str:
+        return "This account is not permitted to start simulated rides."
+
+
+class RideUnlockUnavailableError(AppException):
+    code = "RIDE_UNLOCK_UNAVAILABLE"
+    http_status = 503
+
+    def _default_message(self) -> str:
+        return "Rides cannot be started from this dock right now."
+
+
+class RideDockNotDemoError(AppException):
+    code = "RIDE_DOCK_NOT_DEMO"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "Simulated rides are only available at demo docks."
+
+
+class RideDockIsDemoError(AppException):
+    code = "RIDE_DOCK_IS_DEMO"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "Demo docks cannot be unlocked by physical hardware."
+
+
+class RideEndDockClassMismatchError(AppException):
+    code = "RIDE_END_DOCK_CLASS_MISMATCH"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "This ride cannot be ended at that dock (demo/real inventory mismatch)."
+
+
+class RideFundUnresolvedError(AppException):
+    code = "RIDE_FUND_UNRESOLVED"
+    http_status = 500
+
+    def _default_message(self) -> str:
+        return "The ride's funding source could not be determined."
+
+
+class InventoryClassMismatchError(AppException):
+    code = "INVENTORY_CLASS_MISMATCH"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "Demo vehicles and real docks (or vice versa) cannot be combined."
+
+
+class DockReclassifyConflictError(AppException):
+    code = "DOCK_RECLASSIFY_CONFLICT"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "Demo status can only change while the dock holds no vehicles and no open rides."
+
+
+class VehicleReclassifyConflictError(AppException):
+    code = "VEHICLE_RECLASSIFY_CONFLICT"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "Demo status can only change while the vehicle is undocked and not in a ride."

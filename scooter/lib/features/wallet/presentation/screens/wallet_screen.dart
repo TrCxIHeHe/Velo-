@@ -37,10 +37,14 @@ class WalletScreen extends ConsumerWidget {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                BalanceCard(balance: wallet.balance, currency: wallet.currency),
+                BalanceCard(
+                  realBalancePaise: wallet.realBalancePaise,
+                  simulatedBalancePaise: wallet.simulatedBalancePaise,
+                  currency: wallet.currency,
+                ),
                 const SizedBox(height: 16),
                 PrimaryButton(
-                  label: 'Add Money',
+                  label: 'Add Demo Credit',
                   icon: Icons.add,
                   onPressed: () => context.pushNamed(AppRoutes.recharge),
                 ),

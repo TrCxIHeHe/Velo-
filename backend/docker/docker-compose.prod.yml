@@ -1,0 +1,213 @@
+# Velo production stack (Stage 1). STANDALONE: use only this file, never
+# together with docker-compose.yml (the development stack).
+#
+#   cd backend/docker
+#   docker compose --env-file /etc/velo/compose.env -f docker-compose.prod.yml config   # validate
+#   docker compose --env-file /etc/velo/compose.env -f docker-compose.prod.yml up -d --build
+#
+# Full procedure, firewall rules and evidence: docs/deployment/production.md.
+#
+# SECURITY PROPERTIES
+# * Only caddy publishes ports (80/443). postgres and redis publish none
+#   and sit on an internal network with no route to the outside world.
+#   The backend is reachable only through caddy (expose, not ports).
+# * No credential is written in this file or baked into any image. Secrets
+#   are files under ${VELO_SECRETS_DIR:-/etc/velo} on the host, mounted
+#   read-only at /run/secrets/<name>. The backend reads them through
+#   SETTINGS_SECRETS_DIR (file name = setting name). Non-secret settings come
+#   from the --env-file (template: prod.env.example).
+# * No source-code bind mounts and no Adminer. The only host files used are
+#   the secrets and the Caddyfile (as a read-only config).
+# * Stage 1 capability flags are fixed here: simulated payments only,
+#   physical hardware off. The backend refuses to start if they are changed
+#   to a capability this release does not allow.
+
+name: velo
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  caddy:
+    <<: *hardening
+    image: caddy:2.8-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      VELO_DOMAIN: ${VELO_DOMAIN:?set VELO_DOMAIN (public API host name) in the env file}
+      VELO_ACME_EMAIL: ${VELO_ACME_EMAIL:?set VELO_ACME_EMAIL (TLS certificate contact) in the env file}
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      # Maintenance switch: the file /etc/caddy/maintenance/enabled makes
+      # every /api/* request return 503 (see Caddyfile).
+      - caddy_maintenance:/etc/caddy/maintenance
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    networks:
+      edge:
+        # Fixed so uvicorn trusts X-Forwarded-* from this address only.
+        ipv4_address: 172.30.0.10
+    # No depends_on: caddy must keep serving the maintenance response while
+    # the backend is stopped during a cutover.
+
+  backend:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        REQUIREMENTS: prod
+    image: velo-backend:${VELO_IMAGE_TAG:?set VELO_IMAGE_TAG (the git commit SHA) in the env file}
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - 172.30.0.10
+      - --no-server-header
+    expose:
+      - "8000"
+    environment:
+      ENVIRONMENT: production
+      SETTINGS_SECRETS_DIR: /run/secrets
+      FIREBASE_SERVICE_ACCOUNT_PATH: /run/secrets/firebase_service_account
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?set FIREBASE_PROJECT_ID in the env file}
+      JWT_KEY_ID: ${JWT_KEY_ID:?set JWT_KEY_ID (changes on every key rotation) in the env file}
+      CORS_ORIGINS: ${CORS_ORIGINS:?set CORS_ORIGINS (exact origins, no *) in the env file}
+      FCM_ENABLED: ${FCM_ENABLED:-true}
+      # Stage 1 capabilities (fixed).
+      RELEASE_STAGE: "1"
+      PAYMENTS_PROVIDER: simulated
+      HARDWARE_ENABLED: "false"
+      DOCK_SIMULATOR_ENABLED: ${DOCK_SIMULATOR_ENABLED:-false}
+      DEMO_USER_ALLOWLIST: ${DEMO_USER_ALLOWLIST:-}
+    secrets:
+      - database_url
+      - redis_url
+      - ride_token_secret
+      - jwt_private_key
+      - jwt_public_key
+      - firebase_service_account
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      # edge: reached by caddy; also the backend's outbound route
+      # (Firebase Auth / FCM). data: postgres and redis.
+      - edge
+      - data
+
+  postgres:
+    <<: *hardening
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-velo}
+      POSTGRES_DB: ${POSTGRES_DB:-velo}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - postgres_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+    # No ports: reachable only from the backend on the internal network.
+
+  redis:
+    <<: *hardening
+    image: redis:7-alpine
+    user: redis
+    # The password is fed through stdin ("redis-server -" reads its config
+    # from stdin) so it never appears in the process arguments. Nothing is
+    # persisted: Redis holds only ride-token replay keys and rate limits.
+    command:
+      - sh
+      - -c
+      - |
+        exec redis-server - <<EOF
+        requirepass $$(cat /run/secrets/redis_password)
+        save ""
+        appendonly no
+        EOF
+    secrets:
+      - redis_password
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    cap_drop:
+      - ALL
+    networks:
+      - data
+    # No ports: reachable only from the backend on the internal network.
+
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  data:
+    driver: bridge
+    # No gateway to the host or the internet; postgres and redis can be
+    # reached only by containers attached to this network.
+    internal: true
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+  caddy_maintenance:
+
+configs:
+  caddyfile:
+    file: ./Caddyfile
+
+# Host files (create per docs/deployment/production.md; never commit them).
+secrets:
+  database_url:
+    file: ${VELO_SECRETS_DIR:-/etc/velo}/database_url
+  redis_url:
+    file: ${VELO_SECRETS_DIR:-/etc/velo}/redis_url
+  ride_token_secret:
+    file: ${VELO_SECRETS_DIR:-/etc/velo}/ride_token_secret
+  jwt_private_key:
+    file: ${VELO_SECRETS_DIR:-/etc/velo}/jwt_private_key
+  jwt_public_key:
+    file: ${VELO_SECRETS_DIR:-/etc/velo}/jwt_public_key
+  firebase_service_account:
+    file: ${VELO_SECRETS_DIR:-/etc/velo}/firebase_service_account.json
+  postgres_password:
+    file: ${VELO_SECRETS_DIR:-/etc/velo}/postgres_password
+  redis_password:
+    file: ${VELO_SECRETS_DIR:-/etc/velo}/redis_password

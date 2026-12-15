@@ -10,6 +10,46 @@ Status: Approved
 
 ---
 
+# Stage 1: as implemented (authoritative for the running code)
+
+The sections after this one describe the **target design** (REQUESTED, ASSIGNED, UNLOCK_PENDING and so on). The code implements the smaller model below. Migration `20261212_0003` enforces it with database CHECKs.
+
+## States
+`PENDING`, `ACTIVE`, `COMPLETED`, `CANCELLED` and `EXPIRED` (`ck_rides_status`).
+
+| From | To | Trigger |
+|---|---|---|
+| (none) | PENDING | `POST /rides/token`. Created only if an unlock path exists for the origin dock (`unlock_mode`). |
+| PENDING | ACTIVE | Activation: `POST /rides/{id}/simulate-unlock` (SIMULATED, demo docks) or `POST /rides/confirm` (HARDWARE, disabled in Stage 1 deployments) |
+| PENDING | CANCELLED | Owner cancel; superseded by a newer token; no vehicle available at activation time; admin recovery `cancel_pending` |
+| PENDING | EXPIRED | Token lifetime elapsed (expired lazily when the user next requests a token or reads the ride) |
+| ACTIVE | COMPLETED | `POST /rides/{id}/end`, or admin recovery `complete`. Both use the same validated path. |
+
+`COMPLETED`, `CANCELLED` and `EXPIRED` are terminal. Nothing reopens a ride, and the unsafe generic ride `update()` was removed.
+
+## Activation source (`rides.activation_source`)
+| Value | Meaning | Fare paid from | Permitted end docks |
+|---|---|---|---|
+| `SIMULATED` | Demo dock; no physical unlock | SIMULATED fund | Demo docks only |
+| `HARDWARE` | Dock confirmed a physical unlock | REAL fund | Real (non-demo) docks only |
+| `LEGACY` | Activated before Stage 1 (migration `_0002`) | SIMULATED fund | Docks whose class equals the vehicle's `is_demo` |
+
+There is no default and no fallback. An unmapped value is a 500 `RIDE_FUND_UNRESOLVED`.
+
+**Activation-state CHECK** (`ck_rides_activation_source_state`):
+- PENDING: no source and no `started_at`.
+- ACTIVE and COMPLETED: both set.
+- CANCELLED and EXPIRED: either both NULL (never activated) or both set.
+
+Activation writes `status`, `started_at` and `activation_source` in **one** UPDATE.
+
+## Concurrency
+- Every transition is a compare-and-set on the expected status.
+- Row-lock order is dock → ride → vehicle → slot → payment_order → wallet (`docs/decisions/ADR-004-stage1-simulation-and-funds.md`).
+- At most one PENDING or ACTIVE ride per user, enforced by the partial unique index `uq_rides_one_open_per_user`.
+
+---
+
 # Purpose
 
 Defines the lifecycle of a ride.
@@ -554,3 +594,31 @@ These rules must never be violated.
 6. Cancelled rides cannot be restarted
 
 7. Ride state transitions must follow this document
+
+
+---
+
+# Addendum — implemented token-phase lifecycle (dock-vision)
+
+The currently implemented ride service uses this reduced set of states for the
+QR-unlock phase (the table above is the longer-term design):
+
+```text
+PENDING
+├── valid scan (POST /docks/{id}/scan or /rides/confirm) → ACTIVE
+├── explicit cancel (POST /rides/{id}/cancel)             → CANCELLED
+├── newer token requested while this one is still valid   → CANCELLED (superseded)
+└── token TTL elapsed without a valid scan                → EXPIRED
+```
+
+* Expiry is derived from `created_at + RIDE_TOKEN_TTL_SECONDS` (always >= the
+  JWT `exp`), so a ride is never expired while its JWT is still valid.
+* `PENDING → EXPIRED` is applied lazily (token request, `GET /rides/{id}`,
+  `GET /rides/active`, `GET /rides`), so no scheduler is required.
+* Only an ACTIVE ride blocks a new token request.
+* A user has at most one live PENDING ride: requesting a new token cancels a
+  still-valid older one (after the new request passes validation).
+* Scan semantics are unchanged: expired JWT → `RIDE_TOKEN_EXPIRED`; a
+  cancelled/superseded token → `RIDE_TOKEN_INVALID`; a used token →
+  `RIDE_TOKEN_REUSED`. The Redis one-time-use lock is untouched.
+* No schema change: `rides.status` is a plain `String(20)`.

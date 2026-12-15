@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, Request
 
 from app.auth.dependencies import CurrentUser, get_auth_service
 from app.auth.schemas import (
@@ -10,17 +10,12 @@ from app.auth.schemas import (
     UpdateProfileRequest,
 )
 from app.auth.service import AuthService
-from app.core.exceptions import AppException
 from app.core.rate_limit import limiter
-from app.core.response import error_response, success_response
+from app.core.response import success_response
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
-
-
-def _handle_app_exception(exc: AppException):
-    return error_response(exc.code, exc.message, exc.http_status)
 
 
 # ── POST /auth/login ──────────────────────────────────────────────────────────
@@ -44,11 +39,8 @@ async def login(
     `X-Device-Id` (optional) binds the issued refresh token to the
     requesting device — see AuthService.refresh for enforcement.
     """
-    try:
-        session = await service.login(body.firebase_id_token, device_id=x_device_id)
-        return success_response(session.model_dump(), status_code=200)
-    except AppException as exc:
-        return _handle_app_exception(exc)
+    session = await service.login(body.firebase_id_token, device_id=x_device_id)
+    return success_response(session.model_dump(), status_code=200)
 
 
 # ── POST /auth/refresh ────────────────────────────────────────────────────────
@@ -64,15 +56,15 @@ async def refresh(
     Both tokens are replaced. The client must store the new refresh token
     immediately and discard the old one.
 
-    If the presented token has already been used (reuse attack) — or is
-    presented with a different `X-Device-Id` than it was issued with — the
-    entire session family is revoked and AUTH_REFRESH_REUSE is returned.
+    Rotation is atomic: a token rotates at most once. Replays and device
+    mismatches return AUTH_REFRESH_REUSE and revoke the whole family, except a
+    same-device replay within REFRESH_REUSE_GRACE_SECONDS of a successful
+    rotation (a client's own concurrent refresh), which is refused without
+    revocation. A bound token presented without X-Device-Id is refused with
+    AUTH_REFRESH_INVALID. See docs/api/common.md.
     """
-    try:
-        pair = await service.refresh(body.refresh_token, device_id=x_device_id)
-        return success_response(pair.model_dump())
-    except AppException as exc:
-        return _handle_app_exception(exc)
+    pair = await service.refresh(body.refresh_token, device_id=x_device_id)
+    return success_response(pair.model_dump())
 
 
 # ── POST /auth/logout ─────────────────────────────────────────────────────────
@@ -93,11 +85,8 @@ async def logout(body: LogoutRequest, service: AuthServiceDep):
 @router.get("/me")
 async def get_me(current_user: CurrentUser, service: AuthServiceDep):
     """Return the authenticated user's profile."""
-    try:
-        profile = await service.get_me(current_user.id)
-        return success_response(profile.model_dump())
-    except AppException as exc:
-        return _handle_app_exception(exc)
+    profile = await service.get_me(current_user.id)
+    return success_response(profile.model_dump())
 
 
 # ── PATCH /auth/me ────────────────────────────────────────────────────────────
@@ -109,8 +98,5 @@ async def update_me(
     service: AuthServiceDep,
 ):
     """Update the authenticated user's display name."""
-    try:
-        profile = await service.update_name(current_user.id, body.name)
-        return success_response(profile.model_dump())
-    except AppException as exc:
-        return _handle_app_exception(exc)
+    profile = await service.update_name(current_user.id, body.name)
+    return success_response(profile.model_dump())

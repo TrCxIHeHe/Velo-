@@ -1,66 +1,232 @@
-# CI: runs the full backend test suite on every push and pull request.
+# CI (Stage 1, S-H13).
 #
-# WHY THIS MATTERS
-# -----------------
-# Multiple people share one repo. Without CI, a broken commit only gets
-# discovered when someone else pulls latest and their local `pytest` (or
-# worse, their running app) breaks -- at which point nobody knows
-# immediately whose change caused it. This workflow runs on GitHub's
-# servers, fully independent of anyone's laptop, and blocks a PR from
-# looking "safe to merge" if the tests don't pass.
+# Jobs (all must pass unless marked report-only):
+#   backend-unit      SQLite suite (fast, no services)
+#   backend-postgres  PostgreSQL 16 service: fresh migration to the Stage 1
+#                     head, the legacy-data upgrade/pre-flight/backup tests,
+#                     and the full `pytest -m postgres` concurrency suite
+#   lint              ruff ratchet: blocks any NEW finding per rule
+#                     (backend/ruff-baseline.json; the baseline only goes down)
+#   flutter           flutter analyze (clean) + flutter test
+#   compose-check     production and development compose files validate
+#   gitleaks          BLOCKING scan of the commits new to this push / PR
+#   gitleaks-history  report-only full-history scan (uploaded as an artifact);
+#                     the pre-Stage-1 dev key is reported by design (rotated,
+#                     see docs/runbooks/secret-rotation.md)
+#   security          report-only pip-audit of the production requirements
 #
-# PYTHON VERSION: pinned to 3.12 here and in backend/docker/Dockerfile, to
-# match.
-#
-# KNOWN GAP: this uses SQLite (see backend/tests/conftest.py), not a real
-# Postgres service container. That's intentional for now, matching how the
-# suite already runs locally with zero external dependencies -- but it
-# means SELECT FOR UPDATE row-locking (used in WalletRepository and
-# DockRepository) is never actually exercised under real Postgres
-# concurrency here. A `services: postgres: ...` block plus a dedicated
-# concurrency test must be added before this is trusted for a pilot with
-# real money moving through the wallet ledger.
-name: Backend CI
+# Every third-party action is pinned to a full commit SHA (resolved with
+# `gh api`), container images to a digest. No secrets are needed: tests
+# generate their own keys (backend/tests/conftest.py).
+name: CI
 
 on:
   push:
-    branches: [main, integration/main]
+    branches: [main, integration/main, Trcxi-TrackB, "feature/**"]
   pull_request:
-    branches: [main, integration/main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  FLUTTER_VERSION: "3.44.4"
+  RUFF_VERSION: "0.16.10"
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f  # v8.30.1
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  backend-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
-
     env:
-      JWT_SECRET: test_secret
-      RIDE_TOKEN_SECRET: test_ride_secret
-      FIREBASE_PROJECT_ID: test-project
-      FIREBASE_SERVICE_ACCOUNT_PATH: /dev/null
       ENVIRONMENT: test
-
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-
+          cache-dependency-path: backend/requirements/*.txt
+      - name: System libraries (zbar for QR decoding)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libzbar0
       - name: Install dependencies
         run: pip install -r requirements/dev.txt
+      - name: SQLite test suite
+        run: pytest -q -p no:cacheprovider --cov=app --cov-report=term --cov-report=xml
 
-      - name: Run tests
-        run: pytest -v --cov=app --cov-report=xml
-
-      - name: Lint (ruff)
-        run: ruff check app tests
-        continue-on-error: true  # non-blocking for now -- tighten once the codebase is ruff-clean
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@v4
+  backend-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+        env:
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: velo_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d velo_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      ENVIRONMENT: test
+      # Disposable CI database: the suite drops and recreates its schema.
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:ci_only_password@localhost:5432/velo_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          fail_ci_if_error: false
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements/*.txt
+      - name: System libraries (zbar for QR decoding)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libzbar0
+      - name: Install dependencies
+        run: pip install -r requirements/dev.txt
+      - name: "Migrations: fresh upgrade of an empty database to the Stage 1 head"
+        run: |
+          python -m alembic -x dburl="$TEST_DATABASE_URL" upgrade 20261212_0003
+          python -m alembic -x dburl="$TEST_DATABASE_URL" current | grep -q "20261212_0003 (head)"
+      - name: "Migrations: legacy-data upgrade, pre-flight aborts, backups, downgrades, constraints"
+        run: pytest -q -p no:cacheprovider -m postgres tests/pg/test_migrations_stage1.py tests/pg/test_invariants_pg.py
+      - name: PostgreSQL integration suite (locks, races, rollback)
+        run: pytest -q -p no:cacheprovider -m postgres
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install ruff
+        run: pip install "ruff==${RUFF_VERSION}"
+      - name: Ruff ratchet (blocks new findings)
+        run: python scripts/ci_ruff_ratchet.py
+
+  flutter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: scooter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc  # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: flutter analyze (no issues allowed; avoid_print is an error)
+        run: flutter analyze
+      - run: flutter test
+
+  compose-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Production compose file is valid
+        run: docker compose --env-file backend/docker/prod.env.example -f backend/docker/docker-compose.prod.yml config --quiet
+      - name: Production compose publishes ports only on caddy
+        run: |
+          docker compose --env-file backend/docker/prod.env.example -f backend/docker/docker-compose.prod.yml \
+            config --format json > rendered.json
+          python3 - <<'EOF'
+          import json
+          services = json.load(open("rendered.json"))["services"]
+          exposed = {name for name, svc in services.items() if svc.get("ports")}
+          assert exposed == {"caddy"}, f"unexpected published ports: {exposed}"
+          print("only caddy publishes ports")
+          EOF
+      - name: Development compose file is valid
+        run: docker compose -f backend/docker/docker-compose.yml config --quiet
+
+  gitleaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Commits new to this push / pull request
+        id: range
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            range="$PR_BASE..$PR_HEAD"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            range="$PUSH_BEFORE..$GITHUB_SHA"
+          else
+            # New branch: everything not already on the default branch.
+            range="origin/$DEFAULT_BRANCH..$GITHUB_SHA"
+          fi
+          echo "range=$range" >> "$GITHUB_OUTPUT"
+          echo "Scanning $range"
+      - name: Gitleaks (blocking, new commits only)
+        env:
+          RANGE: ${{ steps.range.outputs.range }}
+        run: |
+          docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git /repo \
+            --config /repo/.gitleaks.toml --redact --no-banner --log-opts="$RANGE"
+
+  gitleaks-history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true  # report-only by decision (Stage 1 plan, revision 3)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Gitleaks full history (report only)
+        run: |
+          mkdir -p reports
+          docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git /repo \
+            --config /repo/.gitleaks.toml --redact --no-banner \
+            --report-format json --report-path /repo/reports/gitleaks-history.json || true
+          python3 -c "import json; d=json.load(open('reports/gitleaks-history.json')); print(len(d), 'historical finding(s) (redacted report uploaded)')"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: gitleaks-history-report
+          path: reports/gitleaks-history.json
+          retention-days: 30
+
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true  # report-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: pip-audit (production requirements)
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements/prod.txt --format markdown --output pip-audit.md || true
+          cat pip-audit.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pip-audit-report
+          path: pip-audit.md
+          retention-days: 30

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.refresh_token import RefreshToken
@@ -63,9 +63,31 @@ class RefreshTokenRepository:
         await self.session.flush()
         return record
 
+    async def consume(self, token_hash: str, device_id: str | None, now: datetime) -> RefreshToken | None:
+        """Atomically consume a refresh token for rotation.
+
+        One conditional UPDATE: succeeds for exactly one caller, only while the
+        token is unrevoked, unexpired, and either unbound or presented from its
+        bound device. Returns the consumed row, or None (caller classifies).
+        """
+        result = await self.session.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.token_hash == token_hash,
+                RefreshToken.revoked.is_(False),
+                RefreshToken.expires_at > now,
+                or_(RefreshToken.device_id.is_(None), RefreshToken.device_id == device_id),
+            )
+            .values(revoked=True, rotated_at=now)
+            .returning(RefreshToken)
+            .execution_options(synchronize_session=False, populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
     async def find_by_hash(self, token_hash: str) -> RefreshToken | None:
         result = await self.session.execute(
             select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 
