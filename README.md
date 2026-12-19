@@ -1,4 +1,4 @@
-# Zova — Dock-Based Smart Micromobility
+# Mova — Dock-Based Smart Micromobility
 
 Monorepo for the Zova MVP: FastAPI modular-monolith backend + Flutter mobile app.
 
