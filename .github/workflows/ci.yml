@@ -5,6 +5,8 @@
 #   backend-postgres  PostgreSQL 16 service: fresh migration to the Stage 1
 #                     head, the legacy-data upgrade/pre-flight/backup tests,
 #                     and the full `pytest -m postgres` concurrency suite
+#   firmware-host     GM803 scanner + device-auth contract tests (g++ with
+#                     ASan/UBSan) (Stage 2, HW-H01)
 #   lint              ruff ratchet: blocks any NEW finding per rule
 #                     (backend/ruff-baseline.json; the baseline only goes down)
 #   flutter           flutter analyze (clean) + flutter test
@@ -101,6 +103,14 @@ jobs:
         run: pytest -q -p no:cacheprovider -m postgres tests/pg/test_migrations_stage1.py tests/pg/test_invariants_pg.py tests/pg/test_migrations_stage2_devices.py
       - name: PostgreSQL integration suite (locks, races, rollback)
         run: pytest -q -p no:cacheprovider -m postgres
+
+  firmware-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Firmware host tests (scanner, auth contract vector, result mapping)
+        run: bash firmware/tests/run_host_tests.sh
 
   lint:
     runs-on: ubuntu-24.04
