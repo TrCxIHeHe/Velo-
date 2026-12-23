@@ -22,6 +22,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 STAGE1_HEAD = "20261212_0003"
+# 20261218_0001 (HW-H01 device registry) only adds two tables that nothing
+# reads while hardware is disabled, so a Stage 1 release may run on either.
+SUPPORTED_HEADS = frozenset({STAGE1_HEAD, "20261218_0001"})
 DEV_KEY_IDS = {"", "dev", "ephemeral-dev"}
 
 
@@ -45,9 +48,12 @@ def evaluate(settings) -> list[Check]:
               f"PAYMENTS_PROVIDER={settings.PAYMENTS_PROVIDER}"),
         Check("physical hardware is off", settings.HARDWARE_ENABLED is False,
               f"HARDWARE_ENABLED={settings.HARDWARE_ENABLED}"),
-        Check("no real capability prerequisites are implemented",
-              capabilities.IMPLEMENTED_PREREQUISITES == frozenset(),
+        Check("no real-payment prerequisites are implemented",
+              not (capabilities.IMPLEMENTED_PREREQUISITES & capabilities.REAL_PAYMENT_PREREQUISITES),
               f"IMPLEMENTED_PREREQUISITES={sorted(capabilities.IMPLEMENTED_PREREQUISITES)}"),
+        Check("hardware prerequisites are incomplete",
+              bool(capabilities.missing_hardware_prerequisites()),
+              f"missing={sorted(capabilities.missing_hardware_prerequisites())}"),
         Check("hardware is not release-ready", not capabilities.hardware_ready(settings), "hardware_ready()=False"),
         Check("real payments are not release-ready", not capabilities.real_payments_ready(settings),
               "real_payments_ready()=False"),
@@ -88,7 +94,8 @@ async def migration_head(database_url: str) -> str | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check-db", action="store_true", help=f"also require migration head {STAGE1_HEAD}")
+    parser.add_argument("--check-db", action="store_true",
+                        help=f"also require a supported migration head ({', '.join(sorted(SUPPORTED_HEADS))})")
     args = parser.parse_args()
 
     # Importing app.config builds the settings (and runs the validator), so
@@ -106,7 +113,7 @@ def main() -> int:
     checks = evaluate(settings)
     if args.check_db:
         head = asyncio.run(migration_head(settings.DATABASE_URL.get_secret_value()))
-        checks.append(Check("database is at the Stage 1 migration head", head == STAGE1_HEAD,
+        checks.append(Check("database is at a supported migration head", head in SUPPORTED_HEADS,
                             f"alembic_version={head}"))
 
     failed = False

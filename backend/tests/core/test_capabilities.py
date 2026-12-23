@@ -1,4 +1,4 @@
-"""Capability prerequisites (Stage 1 boundary).
+"""Capability prerequisites (Stage 2 boundary).
 
 A prerequisite may be listed in ``IMPLEMENTED_PREREQUISITES`` only by the
 change that implements it, together with ``tests/capabilities/test_<name>.py``.
@@ -27,7 +27,12 @@ def test_prerequisite_names_are_valid_module_names():
         assert name.isidentifier() and name == name.lower()
 
 
-def test_stage1_implements_nothing():
-    assert capabilities.IMPLEMENTED_PREREQUISITES == frozenset()
-    assert capabilities.missing_hardware_prerequisites() == capabilities.HARDWARE_PREREQUISITES
+def test_stage2_boundary():
+    """HW-H01..HW-H03 are implemented; firmware integration tests and every
+    real-payment prerequisite are not, so neither capability can be enabled."""
+    assert capabilities.IMPLEMENTED_PREREQUISITES == frozenset(
+        {"per_dock_auth", "credential_provisioning", "dock_identity_binding",
+         "authenticated_camera_scan"}
+    )
+    assert capabilities.missing_hardware_prerequisites() == {"firmware_integration_tests"}
     assert capabilities.missing_real_payment_prerequisites() == capabilities.REAL_PAYMENT_PREREQUISITES

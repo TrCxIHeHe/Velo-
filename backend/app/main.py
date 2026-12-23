@@ -16,6 +16,7 @@ from app.core.hardware_gate import HardwareGateMiddleware
 from app.core.rate_limit import limiter
 from app.core.response import error_response, success_response
 from app.core.security_headers import SecurityHeadersMiddleware
+from app.devices.router import router as devices_router
 from app.dock.router import router as dock_router
 from app.dock_vision.router import router as dock_vision_router
 from app.notifications.router import router as notifications_router
@@ -78,7 +79,10 @@ def create_app() -> FastAPI:
     # ── Global exception handlers ───────────────────────────────────────────────
     @app.exception_handler(AppException)
     async def app_exception_handler(request: Request, exc: AppException) -> JSONResponse:
-        return error_response(exc.code, exc.message, exc.http_status)
+        response = error_response(exc.code, exc.message, exc.http_status)
+        for key, value in (getattr(exc, "headers", None) or {}).items():
+            response.headers[key] = value
+        return response
 
     # Dependency-raised HTTPExceptions (401/403 from auth dependencies, 404/405
     # from routing) and request-validation errors use the documented envelope
@@ -127,6 +131,7 @@ def create_app() -> FastAPI:
     app.include_router(dock_router, prefix=settings.API_V1_PREFIX)
     app.include_router(wallet_router, prefix=settings.API_V1_PREFIX)
     app.include_router(admin_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(devices_router, prefix=settings.API_V1_PREFIX)
     app.include_router(pricing_router, prefix=settings.API_V1_PREFIX)
     app.include_router(payments_router, prefix=settings.API_V1_PREFIX)
     app.include_router(notifications_router, prefix=settings.API_V1_PREFIX)

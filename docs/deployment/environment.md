@@ -58,7 +58,7 @@ In `development` and `test`, leaving both keys unset generates an **ephemeral in
 
 ## Release capabilities
 A real capability is enabled only when **all** of these hold:
-1. Its prerequisites are implemented and tested. They are recorded in code, in `IMPLEMENTED_PREREQUISITES` in `backend/app/core/capabilities.py`, and that set is empty in Stage 1.
+1. Its prerequisites are implemented and tested. They are recorded in code, in `IMPLEMENTED_PREREQUISITES` in `backend/app/core/capabilities.py`. Stage 2 (HW-H01 to HW-H03) implements four of the five hardware prerequisites. `firmware_integration_tests` is still missing, so hardware stays refused in staging and production.
 2. `RELEASE_STAGE` has reached the capability's stage.
 3. Its approval id is set.
 
@@ -70,6 +70,9 @@ A real capability is enabled only when **all** of these hold:
 | `PAYMENTS_PROVIDER` | `disabled`, `simulated` or `razorpay` | `simulated` | `razorpay` is **refused in every environment** in this release |
 | `HARDWARE_ENABLED` | Physical dock routes (`POST /rides/confirm`, `POST /docks/{id}/scan`) | `false` | **Refused in staging and production** in this release. Development and test may enable it only to run hardware-path tests. While it is false, those routes return 503 `HARDWARE_DISABLED` before the request body is read. |
 | `DOCK_SIMULATOR_ENABLED` | Owner-only simulated unlock at demo docks | `false` | — |
+| `DEVICE_AUTH_MAX_SKEW_SECONDS` | Accepted difference between a dock device's signed timestamp and server time. Nonces are remembered for twice this window plus 60 s. | `120` | 10–600 |
+| `DEVICE_RATE_LIMIT_PER_MINUTE` | Signed hardware requests allowed per device, per route, per minute (all environments) | `30` | 1–600 |
+| `DOCK_SCAN_MAX_IMAGE_BYTES` | Largest scan image, checked from `Content-Length` before the body is read | `204800` | 16 KiB–1 MiB |
 | `DEMO_USER_ALLOWLIST` | Comma-separated user UUIDs and/or E.164 phones allowed to use simulation features in production. Ignored elsewhere. | empty | — |
 | `SIMULATED_PAYMENT_MAX_ORDER_PAISE` | Largest single simulated top-up | `100000` (₹1,000) | Must be > 0 |
 | `SIMULATED_PAYMENT_DAILY_CAP_PAISE` | Rolling 24 h cap on simulated top-ups | `500000` (₹5,000) | Must be ≥ the per-order maximum |

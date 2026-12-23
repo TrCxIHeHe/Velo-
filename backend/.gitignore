@@ -14,3 +14,6 @@ htmlcov/
 .venv/
 venv/
 debug_scans/
+
+# Development device keys (scripts/dev_dock_device.py). Private keys: never commit.
+.device-keys/

@@ -1,6 +1,6 @@
 # Rides API (Stage 1)
 
-**Base:** `/api/v1/rides`. Routes are authenticated, except `POST /rides/confirm` (dock hardware).
+**Base:** `/api/v1/rides`. Routes are authenticated with a user token, except `POST /rides/confirm`, which is signed by the dock device (Stage 2, see [dock-devices.md](dock-devices.md)).
 **State model:** [ride_state_machine.md](../domain/ride_state_machine.md), Stage 1 section. **Decisions:** [ADR-004](../decisions/ADR-004-stage1-simulation-and-funds.md).
 
 ## Ride objects
@@ -45,7 +45,7 @@ Owner only, no body. Activates a PENDING ride at a **demo** dock. Returns the ri
 ## POST /rides/confirm (dock hardware)
 Returns **503 `HARDWARE_DISABLED` before the request body is read**: an ASGI middleware answers without consuming the body. This applies whenever `HARDWARE_ENABLED` is false, which is always in Stage 1 deployments.
 
-When hardware is enabled (development and test only in this release), a demo dock gives 409 `RIDE_DOCK_IS_DEMO`. The token's database compare-and-set guarantees a single activation, with or without Redis. `POST /docks/{id}/scan` is gated the same way.
+When hardware is enabled (development and test only in this release), the request must be signed by a registered, active dock device (HW-H01). The body's `dock_id` must equal that device's registered dock, otherwise 403 `DEVICE_DOCK_MISMATCH`. Authentication errors are listed in [dock-devices.md](dock-devices.md). A demo dock gives 409 `RIDE_DOCK_IS_DEMO`. The token's database compare-and-set guarantees a single activation, with or without Redis. `POST /docks/{id}/scan` is gated the same way.
 
 ## POST /rides/{ride_id}/end → 200
 Request: `{"dock_id": "…"}`. The fare is debited from the **one fund mapped from `activation_source`**: SIMULATED → SIMULATED, HARDWARE → REAL, LEGACY → SIMULATED. There is no fallback.

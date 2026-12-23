@@ -1,4 +1,5 @@
 from app.models.audit_log import AuditLog
+from app.models.device import DeviceCredential, DockDevice
 from app.models.dock import Dock, DockSlot, Vehicle
 from app.models.dock_pair_fare import DockPairFare
 from app.models.notification import Notification
@@ -13,5 +14,5 @@ from app.models.wallet import Wallet, WalletTransaction
 __all__ = [
     "User", "RefreshToken", "Dock", "DockSlot", "Vehicle", "Ride", "RideEvent",
     "DockPairFare", "Wallet", "WalletTransaction", "AuditLog", "Notification", "PaymentOrder",
-    "VehicleStatus",
+    "VehicleStatus", "DockDevice", "DeviceCredential",
 ]

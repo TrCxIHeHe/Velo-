@@ -510,3 +510,202 @@ class VehicleReclassifyConflictError(AppException):
 
     def _default_message(self) -> str:
         return "Demo status can only change while the vehicle is undocked and not in a ride."
+
+
+# ── Stage 2: device identity and authentication (HW-H01 / HW-H03) ─────────────
+# Authentication failures deliberately share one code and message
+# (DEVICE_AUTH_INVALID): the caller learns nothing about whether a key id
+# exists, is revoked, or which check failed. The reason is logged server-side.
+
+class DeviceAuthInvalidError(AppException):
+    code = "DEVICE_AUTH_INVALID"
+    http_status = 401
+
+    def _default_message(self) -> str:
+        return "Device authentication failed."
+
+
+class DeviceAuthTimestampError(AppException):
+    """Timestamp outside the accepted window: the device clock needs NTP resync."""
+
+    code = "DEVICE_AUTH_TIMESTAMP_INVALID"
+    http_status = 401
+
+    def _default_message(self) -> str:
+        return "Request timestamp is outside the accepted window."
+
+
+class DeviceAuthReplayError(AppException):
+    """Only raised after the signature verified: reveals nothing to non-holders."""
+
+    code = "DEVICE_AUTH_REPLAY"
+    http_status = 401
+
+    def _default_message(self) -> str:
+        return "Request nonce was already used."
+
+
+class DeviceAuthUnavailableError(AppException):
+    """Replay/rate-limit store unavailable: device requests fail closed."""
+
+    code = "DEVICE_AUTH_UNAVAILABLE"
+    http_status = 503
+
+    def _default_message(self) -> str:
+        return "Device authentication is temporarily unavailable."
+
+
+class DeviceHttpsRequiredError(AppException):
+    code = "DEVICE_HTTPS_REQUIRED"
+    http_status = 403
+
+    def _default_message(self) -> str:
+        return "Device requests must use HTTPS."
+
+
+class DeviceInactiveError(AppException):
+    """Only raised after the signature verified."""
+
+    code = "DEVICE_INACTIVE"
+    http_status = 403
+
+    def _default_message(self) -> str:
+        return "This device is not active."
+
+
+class DeviceDockMismatchError(AppException):
+    code = "DEVICE_DOCK_MISMATCH"
+    http_status = 403
+
+    def _default_message(self) -> str:
+        return "This device is not registered to the requested dock."
+
+
+class DeviceRateLimitedError(AppException):
+    code = "DEVICE_RATE_LIMITED"
+    http_status = 429
+
+    def __init__(self, retry_after_seconds: int):
+        super().__init__()
+        self.headers = {"Retry-After": str(max(1, int(retry_after_seconds)))}
+
+    def _default_message(self) -> str:
+        return "Too many requests from this device. Try again shortly."
+
+
+class RequestLengthRequiredError(AppException):
+    code = "REQUEST_LENGTH_REQUIRED"
+    http_status = 411
+
+    def _default_message(self) -> str:
+        return "A valid Content-Length header is required."
+
+
+class RequestBodyIncompleteError(AppException):
+    code = "REQUEST_BODY_INCOMPLETE"
+    http_status = 400
+
+    def _default_message(self) -> str:
+        return "The request body did not match its Content-Length."
+
+
+class RequestBodyTooLargeError(AppException):
+    code = "REQUEST_BODY_TOO_LARGE"
+    http_status = 413
+
+    def _default_message(self) -> str:
+        return "The request body is too large."
+
+
+class DockScanImageTooLargeError(RequestBodyTooLargeError):
+    code = "DOCK_SCAN_IMAGE_TOO_LARGE"
+
+
+class DockScanInvalidImageError(AppException):
+    code = "DOCK_SCAN_INVALID_IMAGE"
+    http_status = 422
+
+    def _default_message(self) -> str:
+        return "The image is not a supported JPEG."
+
+
+class DockScanImageTooSmallError(AppException):
+    code = "DOCK_SCAN_IMAGE_TOO_SMALL"
+    http_status = 422
+
+    def _default_message(self) -> str:
+        return "Image too small to be a real camera frame."
+
+
+class DockScanInvalidDimensionsError(AppException):
+    code = "DOCK_SCAN_INVALID_DIMENSIONS"
+    http_status = 422
+
+    def _default_message(self) -> str:
+        return "The image dimensions are outside the supported range."
+
+
+# Admin-side device management.
+
+class DeviceNotFoundError(AppException):
+    code = "DEVICE_NOT_FOUND"
+    http_status = 404
+
+    def _default_message(self) -> str:
+        return "Device not found."
+
+
+class DeviceCredentialNotFoundError(AppException):
+    code = "DEVICE_CREDENTIAL_NOT_FOUND"
+    http_status = 404
+
+    def _default_message(self) -> str:
+        return "Device credential not found."
+
+
+class DeviceInvalidStateError(AppException):
+    code = "DEVICE_INVALID_STATE"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "The device is not in a state that allows this operation."
+
+
+class DeviceDockTakenError(AppException):
+    code = "DEVICE_DOCK_TAKEN"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "This dock already has a registered (non-revoked) device."
+
+
+class DeviceSerialTakenError(AppException):
+    code = "DEVICE_SERIAL_TAKEN"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "A device with this hardware serial is already registered."
+
+
+class DevicePublicKeyInvalidError(AppException):
+    code = "DEVICE_PUBLIC_KEY_INVALID"
+    http_status = 400
+
+    def _default_message(self) -> str:
+        return "The public key must be a PEM-encoded ECDSA P-256 public key."
+
+
+class DeviceCredentialExistsError(AppException):
+    code = "DEVICE_CREDENTIAL_EXISTS"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "This public key is already registered."
+
+
+class DeviceCredentialLimitError(AppException):
+    code = "DEVICE_CREDENTIAL_LIMIT"
+    http_status = 409
+
+    def _default_message(self) -> str:
+        return "The device already has the maximum number of active credentials. Revoke one first."

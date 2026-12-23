@@ -14,11 +14,25 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.repository import AuditLogRepository
-from app.core.exceptions import AppException
+from app.config import settings
+from app.core.exceptions import (
+    AppException,
+    DeviceDockMismatchError,
+    DockScanImageTooLargeError,
+)
 from app.core.hardware_gate import require_hardware_enabled
 from app.core.rate_limit import limiter
+from app.core.redis import get_redis_client
 from app.core.response import error_response, success_response
 from app.database import get_db
+from app.devices.auth import (
+    authenticate_device_request,
+    enforce_device_rate_limit,
+    mark_device_seen,
+    verify_body_digest,
+)
+from app.devices.body import read_bounded_body
+from app.dock_vision.image_validation import inspect_jpeg
 from app.dock_vision.service import QrDecodeError, decode_qr_with_strategy
 from app.ride.router import RideServiceDep
 
@@ -34,7 +48,8 @@ logger = logging.getLogger(__name__)
 # backend/debug_scans/failure_<YYYYMMDD_HHMMSS_mmm>.jpg
 #     One permanent file per received frame, named after the FINAL outcome
 #     (success = ride confirmed; failure = anything else: no QR found, QR
-#     decoded but token rejected, oversize/undersize frame, server error).
+#     decoded but token rejected, server error).  Rejected requests are
+#     never stored.  Retention/privacy controls are HW-H04 (not implemented).
 #     Never overwritten (created with O_EXCL; a numeric suffix is added on the
 #     rare same-millisecond collision).  Times are server-local.
 DEBUG_SAVE_SCANS = True
@@ -86,11 +101,6 @@ def save_history_image(outcome: str, image_bytes: bytes) -> None:
         logger.warning("[SCAN] Could not save %s image: %s", outcome, exc)
 
 
-# OV2640 frames are expected to be small; keep a generous hard limit.
-MAX_IMAGE_BYTES = 200 * 1024
-MIN_IMAGE_BYTES = 1_024
-
-
 @router.post("/{dock_id}/scan", dependencies=[Depends(require_hardware_enabled)])
 @limiter.limit("20/minute")
 async def scan_dock_image(
@@ -98,56 +108,50 @@ async def scan_dock_image(
     request: Request,
     service: RideServiceDep,
     session: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[object, Depends(get_redis_client)],
 ):
-    """
-    Accept a raw JPEG body from the ESP32-S3.
-    No multipart/form-data is required.
-    """
-
+    """Accept a raw, device-signed JPEG body from a registered dock device."""
     scan_start = time.perf_counter()
 
-    content_type = request.headers.get("content-type", "")
-
-    if "image" not in content_type.lower():
-        logger.info(
-            "Dock scan rejected: invalid content type %r",
-            content_type,
+    # 1-3) Who is calling, for which dock, and how often. Headers only.
+    auth = await authenticate_device_request(request, session, redis)
+    if dock_id != auth.dock_id:
+        logger.warning(
+            "[SCAN] Device %s (dock %s) addressed dock %s", auth.device_id, auth.dock_id, dock_id
         )
+        raise DeviceDockMismatchError()
+    await enforce_device_rate_limit(redis, auth, "scan")
+
+    # 4) Body: type, declared size, bounded read, signed digest.
+    content_type = request.headers.get("content-type", "")
+    if content_type.split(";")[0].strip().lower() != "image/jpeg":
+        logger.info("[SCAN] Rejected: content type %r (device=%s)", content_type[:64], auth.device_id)
         return error_response(
             "DOCK_SCAN_INVALID_CONTENT_TYPE",
             "Expected Content-Type: image/jpeg.",
             415,
         )
+    image_bytes = await read_bounded_body(
+        request, settings.DOCK_SCAN_MAX_IMAGE_BYTES, DockScanImageTooLargeError
+    )
+    verify_body_digest(image_bytes, auth)
 
-    image_bytes = await request.body()
+    # 5) Structure and dimensions, before any decoder or disk write.
+    info = inspect_jpeg(image_bytes)
 
-    logger.info("[SCAN] Frame received: %d bytes (dock=%s)", len(image_bytes), dock_id)
-
-    # 1) The current frame is on disk BEFORE anything can reject or fail on it.
+    # 6) Validated: side effects from here on.
+    dock_id = auth.dock_id
+    mark_device_seen(auth)
+    logger.info(
+        "[SCAN] Frame accepted: %d bytes, %dx%d (device=%s dock=%s)",
+        len(image_bytes), info.width, info.height, auth.device_id, dock_id,
+    )
     save_latest_image(image_bytes)
 
-    # 2) Exactly one historical file per frame, named after the final outcome.
-    #    The default is "failure"; only a confirmed ride flips it to "success".
-    #    try/finally guarantees the frame is archived even if decoding or the
-    #    database raises.
+    # Exactly one historical file per accepted frame, named after the final
+    # outcome. try/finally archives it even if decoding or the database raises.
     outcome = "failure"
     try:
-        if len(image_bytes) > MAX_IMAGE_BYTES:
-            logger.info("[SCAN] Rejected: image too large (%d bytes)", len(image_bytes))
-            return error_response(
-                "DOCK_SCAN_IMAGE_TOO_LARGE",
-                f"Image exceeds {MAX_IMAGE_BYTES // 1024} KB limit.",
-                413,
-            )
-
-        if len(image_bytes) < MIN_IMAGE_BYTES:
-            logger.info("[SCAN] Rejected: image too small (%d bytes)", len(image_bytes))
-            return error_response(
-                "DOCK_SCAN_IMAGE_TOO_SMALL",
-                "Image too small to be a real camera frame.",
-                422,
-            )
-
         audit = AuditLogRepository(session)
 
         try:
@@ -164,7 +168,7 @@ async def scan_dock_image(
                 "DOCK_SCAN_FAIL",
                 "dock",
                 str(dock_id),
-                meta=f"bytes={len(image_bytes)} reason={exc}",
+                meta=f"device={auth.device_id} bytes={len(image_bytes)} reason={exc}",
             )
 
             return error_response(
@@ -188,7 +192,7 @@ async def scan_dock_image(
                 "DOCK_SCAN_CONFIRM_FAIL",
                 "dock",
                 str(dock_id),
-                meta=f"code={exc.code}",
+                meta=f"device={auth.device_id} code={exc.code}",
             )
 
             return error_response(exc.code, exc.message, exc.http_status)
@@ -202,7 +206,7 @@ async def scan_dock_image(
             "DOCK_SCAN_SUCCESS",
             "ride",
             str(ride.id),
-            meta=f"dock={dock_id}",
+            meta=f"dock={dock_id} device={auth.device_id}",
         )
 
         return success_response(ride.model_dump())

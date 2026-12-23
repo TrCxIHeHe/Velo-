@@ -105,7 +105,9 @@ class Legacy:
 
 
 def test_fresh_upgrade_to_head():
-    upgrade("head")
+    # Stage 1 head explicitly; later heads are covered by their own suites
+    # (test_migrations_stage2_devices.py).
+    upgrade(HEAD)
     assert current_revision() == HEAD
     assert scalar("SELECT to_regclass('payment_orders')") is not None
     assert len(_backup_tables()) == 2

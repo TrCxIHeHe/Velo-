@@ -7,6 +7,7 @@ import pytest
 from jose import jwt
 
 from app.config import KNOWN_DEV_RIDE_TOKEN_SECRETS, settings
+from tests.devices.support import create_device, create_dock, post_confirm
 
 
 def _legacy_ride_jwt(secret: str, dock_id: uuid.UUID) -> str:
@@ -26,11 +27,9 @@ def test_configured_secret_is_not_a_known_value():
 
 
 @pytest.mark.parametrize("old_secret", sorted(KNOWN_DEV_RIDE_TOKEN_SECRETS))
-async def test_token_signed_with_old_secret_rejected(client, hardware_enabled, old_secret):
-    dock_id = uuid.uuid4()
-    token = _legacy_ride_jwt(old_secret, dock_id)
-    resp = await client.post(
-        "/api/v1/rides/confirm", json={"ride_token": token, "dock_id": str(dock_id)}
-    )
+async def test_token_signed_with_old_secret_rejected(client, db_session, hardware_enabled, old_secret):
+    device = await create_device(db_session, await create_dock(db_session))
+    token = _legacy_ride_jwt(old_secret, device.dock_id)
+    resp = await post_confirm(client, device, {"ride_token": token, "dock_id": str(device.dock_id)})
     assert resp.status_code == 401
     assert resp.json()["error"]["code"] == "RIDE_TOKEN_INVALID"

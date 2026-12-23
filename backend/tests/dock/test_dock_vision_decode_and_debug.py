@@ -13,11 +13,13 @@ from app.ride.repository import RideRepository
 from app.ride.service import RideService
 from app.wallet.repository import WalletRepository
 from app.wallet.service import WalletService
-from tests.funding import fund_real
+from tests.devices.support import create_device, create_dock, post_scan
 from tests.dock.qr_frames import frame_with_qr, frame_without_qr, make_ride_jwt
+from tests.funding import fund_real
 
 # These exercise the physical-hardware scan path, which is disabled by
-# default (Stage 1). Enable it explicitly for this module.
+# default. Enable it explicitly for this module. Every scan is signed by a
+# registered dock device (HW-H01/HW-H03).
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("hardware_enabled")]
 
 DOCK = uuid.UUID("33333333-3333-3333-3333-333333333333")
@@ -105,13 +107,17 @@ async def _dock_user_and_service(db_session, redis_mock):
         AuditLogRepository(db_session),
         redis_client=redis_mock,
     )
-    return dock.id, user_id, svc
+    device = await create_device(db_session, dock.id)
+    return device, user_id, svc
 
 
-async def _scan(client, dock_id, jpeg):
-    return await client.post(
-        f"/api/v1/docks/{dock_id}/scan", headers={"Content-Type": "image/jpeg"}, content=jpeg
-    )
+async def _scan(client, device, jpeg):
+    return await post_scan(client, device, jpeg)
+
+
+async def _device(db_session):
+    """A registered device on a dock that has no vehicle or user."""
+    return await create_device(db_session, await create_dock(db_session))
 
 
 def _history(debug_dir, prefix):
@@ -121,11 +127,11 @@ def _history(debug_dir, prefix):
 async def test_success_scan_saves_latest_and_success_history(
     client, db_session, redis_mock, debug_scan_dir
 ):
-    dock_id, user_id, svc = await _dock_user_and_service(db_session, redis_mock)
-    qr = await svc.request_ride_token(user_id, dock_id)
+    device, user_id, svc = await _dock_user_and_service(db_session, redis_mock)
+    qr = await svc.request_ride_token(user_id, device.dock_id)
     jpeg = frame_with_qr(qr.ride_token)
 
-    resp = await _scan(client, dock_id, jpeg)
+    resp = await _scan(client, device, jpeg)
 
     assert resp.status_code == 200
     assert resp.json()["data"]["status"] == "ACTIVE"
@@ -141,17 +147,17 @@ async def test_success_scan_saves_latest_and_success_history(
 async def test_latest_tracks_current_frame_and_history_is_never_overwritten(
     client, db_session, redis_mock, debug_scan_dir
 ):
-    dock_id, _, _ = await _dock_user_and_service(db_session, redis_mock)
+    device, _, _ = await _dock_user_and_service(db_session, redis_mock)
     frame1, frame2 = frame_without_qr(seed=1), frame_without_qr(seed=2)
     assert frame1 != frame2
 
-    r1 = await _scan(client, dock_id, frame1)
+    r1 = await _scan(client, device, frame1)
     assert r1.json()["error"]["code"] == "DOCK_SCAN_QR_NOT_FOUND"
     assert (debug_scan_dir / "latest.jpg").read_bytes() == frame1
     first = _history(debug_scan_dir, "failure")
     assert len(first) == 1
 
-    await _scan(client, dock_id, frame2)
+    await _scan(client, device, frame2)
     assert (debug_scan_dir / "latest.jpg").read_bytes() == frame2  # latest changed
     after = _history(debug_scan_dir, "failure")
     assert len(after) == 2                                          # one file per frame
@@ -171,63 +177,67 @@ async def test_same_millisecond_frames_do_not_collide(
             return datetime(2026, 10, 8, 12, 34, 56, 123000)
 
     monkeypatch.setattr(vision_router, "datetime", FixedDatetime)
-    dock_id, _, _ = await _dock_user_and_service(db_session, redis_mock)
+    device, _, _ = await _dock_user_and_service(db_session, redis_mock)
     a, b = frame_without_qr(seed=1), frame_without_qr(seed=2)
-    await _scan(client, dock_id, a)
-    await _scan(client, dock_id, b)
+    await _scan(client, device, a)
+    await _scan(client, device, b)
 
     names = sorted(p.name for p in _history(debug_scan_dir, "failure"))
     assert names == ["failure_20261008_123456_123.jpg", "failure_20261008_123456_123_1.jpg"]
     assert (debug_scan_dir / names[0]).read_bytes() == a
 
 
-async def test_undersized_frame_is_still_saved(client, debug_scan_dir):
+async def test_rejected_frame_is_never_saved(client, db_session, debug_scan_dir):
+    """HW-H03: validation completes before any side effect, so a frame that
+    fails validation never reaches disk (it used to be archived as failure_)."""
     tiny = b"\xff\xd8" * 100
-    resp = await _scan(client, uuid.uuid4(), tiny)
+    resp = await _scan(client, await _device(db_session), tiny)
     assert resp.status_code == 422
-    assert (debug_scan_dir / "latest.jpg").read_bytes() == tiny
-    assert len(_history(debug_scan_dir, "failure")) == 1
+    assert not (debug_scan_dir / "latest.jpg").exists()
+    assert not _history(debug_scan_dir, "failure")
 
 
 # ── Error-code semantics: undecodable ≠ decoded-but-rejected ─────────────────
 
-async def test_no_qr_is_qr_not_found(client, debug_scan_dir):
-    resp = await _scan(client, DOCK, frame_without_qr())
+async def test_no_qr_is_qr_not_found(client, db_session, debug_scan_dir):
+    resp = await _scan(client, await _device(db_session), frame_without_qr())
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "DOCK_SCAN_QR_NOT_FOUND"
 
 
-async def test_invalid_qr_content_is_token_invalid(client, debug_scan_dir):
-    resp = await _scan(client, DOCK, frame_with_qr("definitely-not-a-jwt"))
+async def test_invalid_qr_content_is_token_invalid(client, db_session, debug_scan_dir):
+    resp = await _scan(client, await _device(db_session), frame_with_qr("definitely-not-a-jwt"))
     assert resp.status_code == 401
     assert resp.json()["error"]["code"] == "RIDE_TOKEN_INVALID"
     assert len(_history(debug_scan_dir, "failure")) == 1  # decoded but rejected → failure_
 
 
-async def test_expired_jwt_in_qr_is_token_expired(client, debug_scan_dir):
-    expired = make_ride_jwt(DOCK, ttl_seconds=-60)
-    resp = await _scan(client, DOCK, frame_with_qr(expired))
+async def test_expired_jwt_in_qr_is_token_expired(client, db_session, debug_scan_dir):
+    device = await _device(db_session)
+    expired = make_ride_jwt(device.dock_id, ttl_seconds=-60)
+    resp = await _scan(client, device, frame_with_qr(expired))
     assert resp.status_code == 401
     assert resp.json()["error"]["code"] == "RIDE_TOKEN_EXPIRED"
     assert len(_history(debug_scan_dir, "failure")) == 1
 
 
 async def test_qr_for_other_dock_is_dock_mismatch(client, db_session, redis_mock, debug_scan_dir):
-    dock_id, user_id, svc = await _dock_user_and_service(db_session, redis_mock)
-    qr = await svc.request_ride_token(user_id, dock_id)
-    other_dock = uuid.uuid4()
-    resp = await _scan(client, other_dock, frame_with_qr(qr.ride_token))
+    """A genuine device at dock B scans a ride QR issued for dock A."""
+    device_a, user_id, svc = await _dock_user_and_service(db_session, redis_mock)
+    qr = await svc.request_ride_token(user_id, device_a.dock_id)
+    device_b = await _device(db_session)
+    resp = await _scan(client, device_b, frame_with_qr(qr.ride_token))
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "RIDE_DOCK_MISMATCH"
 
 
 async def test_reused_qr_is_rejected(client, db_session, redis_mock, debug_scan_dir):
-    dock_id, user_id, svc = await _dock_user_and_service(db_session, redis_mock)
-    qr = await svc.request_ride_token(user_id, dock_id)
+    device, user_id, svc = await _dock_user_and_service(db_session, redis_mock)
+    qr = await svc.request_ride_token(user_id, device.dock_id)
     jpeg = frame_with_qr(qr.ride_token)
 
-    assert (await _scan(client, dock_id, jpeg)).status_code == 200
-    second = await _scan(client, dock_id, jpeg)
+    assert (await _scan(client, device, jpeg)).status_code == 200
+    second = await _scan(client, device, jpeg)
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "RIDE_TOKEN_REUSED"
     assert len(_history(debug_scan_dir, "success")) == 1

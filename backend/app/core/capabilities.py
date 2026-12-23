@@ -42,8 +42,18 @@ REAL_PAYMENT_PREREQUISITES: frozenset[str] = frozenset(
     }
 )
 
-# Stage 1: nothing hardware- or real-payment-related is implemented.
-IMPLEMENTED_PREREQUISITES: frozenset[str] = frozenset()
+# Stage 2 (HW-H01..HW-H03) implements device identity and authenticated scans.
+# Still missing: firmware_integration_tests (hardware-in-the-loop firmware <->
+# backend tests in CI). Until it exists, staging/production refuse
+# HARDWARE_ENABLED. Nothing real-payment-related is implemented.
+IMPLEMENTED_PREREQUISITES: frozenset[str] = frozenset(
+    {
+        "per_dock_auth",  # HW-H01: signed, replay-protected device requests
+        "credential_provisioning",  # HW-H01: per-device keys, rotation, revocation
+        "dock_identity_binding",  # HW-H01/H03: dock resolved from the device registry
+        "authenticated_camera_scan",  # HW-H03: authenticated, validated scan endpoint
+    }
+)
 
 HARDWARE_MIN_STAGE = 2
 REAL_PAYMENTS_MIN_STAGE = 3

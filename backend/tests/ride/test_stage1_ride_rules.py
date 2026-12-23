@@ -11,6 +11,7 @@ from app.config import settings
 from app.core.exceptions import RideTokenReusedError, VehicleUnavailableError
 from app.models import Notification, Ride, Vehicle, WalletTransaction
 from app.ride import service as ride_service_module
+from tests.devices.support import create_device, post_confirm
 
 TOKEN = "/api/v1/rides/token"
 
@@ -109,11 +110,12 @@ async def test_simulate_unlock_refused_at_real_dock(client, world, hardware_enab
     assert r.status_code == 409 and r.json()["error"]["code"] == "RIDE_DOCK_NOT_DEMO"
 
 
-async def test_hardware_confirm_refused_at_demo_dock(client, world, hardware_enabled):
+async def test_hardware_confirm_refused_at_demo_dock(client, world, db_session, hardware_enabled):
     a = await world.dock("A", vehicles=1)
     await world.fund(100)
     tok = (await _token(client, world, a)).json()["data"]
-    r = await client.post("/api/v1/rides/confirm", json={"ride_token": tok["ride_token"], "dock_id": str(a)})
+    device = await create_device(db_session, a)
+    r = await post_confirm(client, device, {"ride_token": tok["ride_token"], "dock_id": str(a)})
     assert r.status_code == 409 and r.json()["error"]["code"] == "RIDE_DOCK_IS_DEMO"
 
 

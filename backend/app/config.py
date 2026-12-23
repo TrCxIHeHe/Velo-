@@ -28,7 +28,7 @@ from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.core.capabilities import hardware_ready, real_payments_ready
+from app.core.capabilities import hardware_ready, missing_hardware_prerequisites, real_payments_ready
 
 Environment = Literal["development", "test", "staging", "production"]
 
@@ -114,6 +114,17 @@ class Settings(BaseSettings):
     HARDWARE_ENABLED: bool = False
     HARDWARE_RELEASE_APPROVAL_ID: str = ""
     REAL_PAYMENT_RELEASE_APPROVAL_ID: str = ""
+
+    # ── Dock devices (Stage 2, HW-H01/HW-H03) ────────────────────────────────
+    # Accepted |server time - X-Velo-Timestamp|. Nonces are remembered for
+    # twice this window (plus a margin), so a replay is refused for as long
+    # as its timestamp could still be accepted.
+    DEVICE_AUTH_MAX_SKEW_SECONDS: int = Field(120, ge=10, le=600)
+    # Per-device, per-route fixed-window limit (all environments).
+    DEVICE_RATE_LIMIT_PER_MINUTE: int = Field(30, ge=1, le=600)
+    # Hard upper bound for one scan image (checked against Content-Length
+    # before the body is read). The S3 firmware buffer is 200 KiB.
+    DOCK_SCAN_MAX_IMAGE_BYTES: int = Field(200 * 1024, ge=16 * 1024, le=1024 * 1024)
 
     # Owner-only simulated unlock of demo-dock rides (no physical unlock).
     DOCK_SIMULATOR_ENABLED: bool = False
@@ -270,10 +281,11 @@ class Settings(BaseSettings):
         # authentication + approval + stage. development/test may enable it
         # only so the existing hardware-path tests keep running.
         if self.HARDWARE_ENABLED and self.is_strict and not hardware_ready(self):
+            missing = ", ".join(sorted(missing_hardware_prerequisites())) or "none"
             raise ConfigurationError(
-                "HARDWARE_ENABLED requires per-dock authentication, credential provisioning, "
-                "dock identity binding, authenticated camera scans, firmware integration tests, "
-                "RELEASE_STAGE>=2 and HARDWARE_RELEASE_APPROVAL_ID. They are not met in this release."
+                "HARDWARE_ENABLED requires every hardware prerequisite (missing: "
+                f"{missing}), RELEASE_STAGE>=2 and HARDWARE_RELEASE_APPROVAL_ID. "
+                "They are not met in this release."
             )
         if self.SIMULATED_PAYMENT_DAILY_CAP_PAISE < self.SIMULATED_PAYMENT_MAX_ORDER_PAISE:
             raise ConfigurationError(

@@ -21,6 +21,8 @@ Everything below is knowingly **not** in Stage 1. Each item is safe to defer bec
 | | `authenticated_camera_scan`: `/docks/{id}/scan` authenticated |
 | | `firmware_integration_tests`: firmware ↔ backend tests in CI |
 
+**Stage 2 update:** HW-H01 to HW-H03 implement `per_dock_auth`, `credential_provisioning`, `dock_identity_binding` and `authenticated_camera_scan`. `firmware_integration_tests` remains. See [stage2-hw-h01-h03.md](stage2-hw-h01-h03.md).
+
 Also:
 - `dock_vision/router.py` keeps one inner `except AppException` that records scan outcomes. Revisit it when the scan route is enabled.
 - The uncommitted change in `firmware/esp32_s3/s3_gateway/s3_gateway.ino` was left untouched, as instructed.

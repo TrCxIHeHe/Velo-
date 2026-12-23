@@ -206,8 +206,15 @@ class TestDevelopment:
 class TestCapabilityGates:
     """Stage number + credentials never enable real capabilities."""
 
-    def test_stage1_has_no_prerequisites_implemented(self):
-        assert capabilities.IMPLEMENTED_PREREQUISITES == frozenset()
+    def test_no_real_payment_prerequisite_and_hardware_still_incomplete(self):
+        assert not capabilities.IMPLEMENTED_PREREQUISITES & capabilities.REAL_PAYMENT_PREREQUISITES
+        assert capabilities.missing_hardware_prerequisites() == {"firmware_integration_tests"}
+
+    def test_hardware_refusal_names_the_missing_prerequisite(self, prod_env):
+        env = {**prod_env, "RELEASE_STAGE": 2, "HARDWARE_ENABLED": True,
+               "HARDWARE_RELEASE_APPROVAL_ID": "CAB-1"}
+        with pytest.raises(ConfigurationError, match="firmware_integration_tests"):
+            build(**env)
 
     @pytest.mark.parametrize("environment", ["development", "test", "staging", "production"])
     @pytest.mark.parametrize("stage", [1, 2, 3])

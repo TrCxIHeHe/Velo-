@@ -93,12 +93,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libzbar0
       - name: Install dependencies
         run: pip install -r requirements/dev.txt
-      - name: "Migrations: fresh upgrade of an empty database to the Stage 1 head"
+      - name: "Migrations: fresh upgrade of an empty database to head (Stage 2 device registry)"
         run: |
-          python -m alembic -x dburl="$TEST_DATABASE_URL" upgrade 20261212_0003
-          python -m alembic -x dburl="$TEST_DATABASE_URL" current | grep -q "20261212_0003 (head)"
+          python -m alembic -x dburl="$TEST_DATABASE_URL" upgrade head
+          python -m alembic -x dburl="$TEST_DATABASE_URL" current | grep -q "20261218_0001 (head)"
       - name: "Migrations: legacy-data upgrade, pre-flight aborts, backups, downgrades, constraints"
-        run: pytest -q -p no:cacheprovider -m postgres tests/pg/test_migrations_stage1.py tests/pg/test_invariants_pg.py
+        run: pytest -q -p no:cacheprovider -m postgres tests/pg/test_migrations_stage1.py tests/pg/test_invariants_pg.py tests/pg/test_migrations_stage2_devices.py
       - name: PostgreSQL integration suite (locks, races, rollback)
         run: pytest -q -p no:cacheprovider -m postgres
 

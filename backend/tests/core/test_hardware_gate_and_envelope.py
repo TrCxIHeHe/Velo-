@@ -80,7 +80,9 @@ class TestHardwareGate:
 
     async def test_gate_lifts_when_enabled_in_test_env(self, client, hardware_enabled):
         resp = await client.post("/api/v1/rides/confirm", json={})
-        assert resp.status_code == 422  # reached validation: gate is open
+        # Gate is open: the request reached device authentication (HW-H01).
+        assert resp.status_code == 401
+        assert resp.json()["error"]["code"] == "DEVICE_AUTH_INVALID"
 
 
 class TestErrorEnvelope:

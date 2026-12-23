@@ -4,16 +4,26 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.repository import AuditLogRepository
 from app.auth.dependencies import CurrentUser
+from app.core.exceptions import DeviceDockMismatchError
 from app.core.firebase import FirebaseService, get_firebase_service
 from app.core.hardware_gate import require_hardware_enabled
 from app.core.rate_limit import limiter
 from app.core.redis import get_redis_client
 from app.core.response import success_response
 from app.database import get_db
+from app.devices.auth import (
+    authenticate_device_request,
+    enforce_device_rate_limit,
+    mark_device_seen,
+    verify_body_digest,
+)
+from app.devices.body import read_bounded_body
 from app.dock.repository import DockRepository, VehicleRepository
 from app.notifications.repository import NotificationRepository, UserDeviceRepository
 from app.notifications.service import NotificationService
@@ -63,13 +73,45 @@ async def request_ride_token(
     return success_response(result.model_dump(), status_code=201)
 
 
-@router.post("/confirm", dependencies=[Depends(require_hardware_enabled)])
-async def confirm_ride(body: ConfirmRideRequest, service: RideServiceDep):
-    """Called by dock hardware (HARDWARE activation). No user auth: the ride
-    token is the credential. Disabled (503 HARDWARE_DISABLED, before the body
-    is read) unless HARDWARE_ENABLED, which staging/production refuse in this
-    release because docks are not yet authenticated."""
-    ride = await service.confirm_ride(body.ride_token, body.dock_id)
+CONFIRM_MAX_BODY_BYTES = 4096
+
+
+@router.post(
+    "/confirm",
+    dependencies=[Depends(require_hardware_enabled)],
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": ConfirmRideRequest.model_json_schema()}},
+        }
+    },
+)
+async def confirm_ride(
+    request: Request,
+    service: RideServiceDep,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    redis_client: Annotated[object, Depends(get_redis_client)],
+):
+    """Called by a registered dock device (HARDWARE activation), signed with
+    its device key (docs/hardware/device-identity-and-auth.md). No user auth:
+    the ride token is the user's credential, the signature is the dock's.
+
+    Disabled (503 HARDWARE_DISABLED, before the body is read) unless
+    HARDWARE_ENABLED. The device is authenticated from headers before the
+    (4 KiB-bounded) body is read; ``dock_id`` in the body must equal the
+    authenticated device's registered dock."""
+    auth = await authenticate_device_request(request, session, redis_client)
+    await enforce_device_rate_limit(redis_client, auth, "confirm")
+    raw = await read_bounded_body(request, CONFIRM_MAX_BODY_BYTES)
+    verify_body_digest(raw, auth)
+    try:
+        body = ConfirmRideRequest.model_validate_json(raw)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from None
+    if body.dock_id != auth.dock_id:
+        raise DeviceDockMismatchError()
+    mark_device_seen(auth)
+    ride = await service.confirm_ride(body.ride_token, auth.dock_id)
     return success_response(ride.model_dump())
 
 
