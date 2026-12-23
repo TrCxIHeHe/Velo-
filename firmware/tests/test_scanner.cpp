@@ -78,7 +78,7 @@ static void test_crc_and_frames_match_manual() {
 // ── _SET_CODE_OFF (§1.6) ─────────────────────────────────────────────────────
 
 static void test_set_code_off_command() {
-  uint8_t out[32];
+  uint8_t out[32] = {};  // zeroed: GCC 13 + ASan flags maybe-uninitialized otherwise
   const size_t n = build_set_code_off(out, sizeof out);
   // Exactly the ASCII text from the manual: no frame head, CRC or terminator.
   CHECK(n == 13);
