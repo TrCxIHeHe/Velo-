@@ -1,0 +1,67 @@
+# Velo production edge proxy (used by docker-compose.prod.yml).
+# TLS certificates are obtained and renewed automatically for VELO_DOMAIN.
+
+{
+	email {$VELO_ACME_EMAIL}
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 60s
+			idle 2m
+		}
+	}
+}
+
+{$VELO_DOMAIN} {
+	encode zstd gzip
+
+	# The largest legitimate request is well under this (no uploads are
+	# accepted in Stage 1; the camera-scan route is disabled).
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# Maintenance mode for cutovers. Turn on/off with:
+	#   docker compose ... exec caddy touch /etc/caddy/maintenance/enabled
+	#   docker compose ... exec caddy rm /etc/caddy/maintenance/enabled
+	@maintenance {
+		path /api/*
+		file {
+			root /etc/caddy/maintenance
+			try_files /enabled
+		}
+	}
+	handle @maintenance {
+		header Content-Type application/json
+		header Retry-After 600
+		respond `{"success":false,"error":{"code":"MAINTENANCE","message":"Service is under maintenance. Please retry shortly."}}` 503
+	}
+
+	# API schema and interactive docs are never public in production.
+	@apidocs path /docs /docs/* /redoc /redoc/* /openapi.json
+	handle @apidocs {
+		respond 404
+	}
+
+	handle {
+		# Caddy replaces any client-supplied X-Forwarded-* headers; uvicorn
+		# trusts them only from this proxy's fixed address.
+		reverse_proxy backend:8000 {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

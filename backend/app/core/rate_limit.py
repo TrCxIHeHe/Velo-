@@ -18,5 +18,5 @@ from app.config import settings
 limiter = Limiter(
     key_func=get_remote_address,
     enabled=settings.ENVIRONMENT == "production",
-    storage_uri=settings.REDIS_URL if settings.ENVIRONMENT == "production" else None,
+    storage_uri=settings.REDIS_URL.get_secret_value() if settings.ENVIRONMENT == "production" else None,
 )

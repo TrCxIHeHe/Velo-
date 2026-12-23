@@ -2,10 +2,10 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import JSON, DateTime, ForeignKey, String
-from app.types import GUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.types import GUID
 
 
 class RideEvent(Base):

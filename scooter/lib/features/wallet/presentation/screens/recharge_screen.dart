@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
-import 'package:scooter/core/errors/app_exception.dart';
+import 'package:scooter/core/utils/money.dart';
 import 'package:scooter/core/widgets/app_button.dart';
-import 'package:scooter/core/widgets/app_snackbar.dart';
 import 'package:scooter/core/widgets/app_text_field.dart';
-import 'package:scooter/features/wallet/presentation/providers/wallet_providers.dart';
+import 'package:scooter/core/widgets/demo_badge.dart';
+import 'package:scooter/features/wallet/presentation/providers/simulated_topup_notifier.dart';
 
-const List<int> _quickAmounts = [100, 200, 500, 1000];
+/// Quick amounts in paise (₹100, ₹200, ₹500, ₹1,000).
+const List<int> _quickAmountsPaise = [10000, 20000, 50000, 100000];
 
-enum _RechargeStep { idle, creatingOrder, awaitingPayment, confirming, success }
-
+/// Stage 1 top-up: SIMULATED demo credit only (no payment provider).
 class RechargeScreen extends ConsumerStatefulWidget {
   const RechargeScreen({super.key});
 
@@ -20,159 +19,63 @@ class RechargeScreen extends ConsumerStatefulWidget {
 
 class _RechargeScreenState extends ConsumerState<RechargeScreen> {
   final _amountCtrl = TextEditingController();
-  final _razorpay = Razorpay();
-  int? _selectedQuickAmount;
-  _RechargeStep _step = _RechargeStep.idle;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onPaymentSuccess);
-    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _onPaymentError);
-    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
-  }
+  int? _selectedQuickPaise;
+  String? _inputError;
 
   @override
   void dispose() {
-    _razorpay.clear();
     _amountCtrl.dispose();
     super.dispose();
   }
 
-  double? get _amount {
-    final text = _amountCtrl.text.trim();
-    if (text.isEmpty) return null;
-    return double.tryParse(text);
-  }
-
-  void _selectQuickAmount(int amount) {
+  void _selectQuickAmount(int paise) {
     setState(() {
-      _selectedQuickAmount = amount;
-      _amountCtrl.text = amount.toString();
-      _error = null;
+      _selectedQuickPaise = paise;
+      _amountCtrl.text = (paise ~/ 100).toString();
+      _inputError = null;
     });
   }
 
-  Future<void> _startRecharge() async {
-    final amount = _amount;
-    if (amount == null || amount <= 0) {
-      setState(() => _error = 'Enter a valid amount.');
+  Future<void> _submit() async {
+    final paise = parseRupeesToPaise(_amountCtrl.text);
+    if (paise == null || paise <= 0) {
+      setState(() => _inputError = 'Enter an amount like 150 or 150.50.');
       return;
     }
-
-    setState(() {
-      _step = _RechargeStep.creatingOrder;
-      _error = null;
-    });
-
-    try {
-      final order = await ref.read(walletRepositoryProvider).createRazorpayOrder(amount);
-      if (!mounted) return;
-      setState(() => _step = _RechargeStep.awaitingPayment);
-
-      _razorpay.open({
-        'key': order.keyId,
-        'amount': (order.amount * 100).round(),
-        'currency': order.currency,
-        'order_id': order.orderId,
-        'name': 'Velo',
-        'description': 'Wallet recharge',
-      });
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _step = _RechargeStep.idle);
-      if (e.code == 'PAYMENT_GATEWAY_NOT_CONFIGURED') {
-        _showNotConfiguredDialog();
-      } else {
-        setState(() => _error = e.message);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _step = _RechargeStep.idle;
-        _error = e.toString();
-      });
-    }
-  }
-
-  Future<void> _onPaymentSuccess(PaymentSuccessResponse response) async {
-    if (!mounted) return;
-    setState(() => _step = _RechargeStep.confirming);
-
-    // The webhook credits the wallet asynchronously — poll briefly for the
-    // updated balance rather than assuming it's already reflected.
-    for (var attempt = 0; attempt < 5; attempt++) {
-      await Future.delayed(const Duration(seconds: 1));
-      try {
-        await ref.read(walletNotifierProvider.notifier).refresh();
-        break;
-      } catch (_) {
-        // keep retrying until attempts are exhausted
-      }
-    }
-
-    if (!mounted) return;
-    setState(() => _step = _RechargeStep.success);
-  }
-
-  void _onPaymentError(PaymentFailureResponse response) {
-    if (!mounted) return;
-    setState(() {
-      _step = _RechargeStep.idle;
-      _error = response.message ?? 'Payment failed. Please try again.';
-    });
-  }
-
-  void _onExternalWallet(ExternalWalletResponse response) {
-    if (!mounted) return;
-    showAppSnackbar(context, 'Continue in ${response.walletName ?? 'your wallet app'}.');
-  }
-
-  void _showNotConfiguredDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Payments not live yet'),
-        content: const Text(
-          'Online payments are not configured on this deployment yet. '
-          'Please check back later, or contact support to top up your wallet.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
-        ],
-      ),
-    );
+    setState(() => _inputError = null);
+    await ref.read(simulatedTopUpProvider.notifier).submit(paise);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_step == _RechargeStep.success) {
-      return _SuccessView(amount: _amount ?? 0);
+    final state = ref.watch(simulatedTopUpProvider);
+    if (state is TopUpCredited) {
+      return _CreditedView(amountPaise: state.order.amountPaise);
     }
 
-    final busy = _step == _RechargeStep.creatingOrder ||
-        _step == _RechargeStep.awaitingPayment ||
-        _step == _RechargeStep.confirming;
+    final busy = state is TopUpCreating || state is TopUpConfirming;
+    final failure = state is TopUpFailed ? state : null;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Add Money')),
+      appBar: AppBar(title: const Text('Add Demo Credit')),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              const DemoCreditBanner(),
+              const SizedBox(height: 20),
               Text('Choose an amount', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 16),
               Wrap(
                 spacing: 12,
                 runSpacing: 12,
-                children: _quickAmounts
-                    .map((a) => ChoiceChip(
-                          label: Text('₹$a'),
-                          selected: _selectedQuickAmount == a,
-                          onSelected: busy ? null : (_) => _selectQuickAmount(a),
+                children: _quickAmountsPaise
+                    .map((p) => ChoiceChip(
+                          label: Text(formatPaise(p)),
+                          selected: _selectedQuickPaise == p,
+                          onSelected: busy ? null : (_) => _selectQuickAmount(p),
                         ))
                     .toList(),
               ),
@@ -182,14 +85,23 @@ class _RechargeScreenState extends ConsumerState<RechargeScreen> {
                 controller: _amountCtrl,
                 hintText: '₹0.00',
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                errorText: _error,
-                onChanged: (_) => setState(() => _selectedQuickAmount = null),
+                errorText: _inputError ?? failure?.message,
+                onChanged: (_) => setState(() => _selectedQuickPaise = null),
               ),
+              if (failure?.retryableOrder != null) ...[
+                const SizedBox(height: 12),
+                TextButton(
+                  key: const Key('retry-confirm'),
+                  onPressed: busy ? null : () => ref.read(simulatedTopUpProvider.notifier).retry(),
+                  child: const Text('Retry confirming the same order'),
+                ),
+              ],
               const Spacer(),
               PrimaryButton(
-                label: _step == _RechargeStep.confirming ? 'Confirming…' : 'Add Money',
+                key: const Key('add-demo-credit'),
+                label: state is TopUpConfirming ? 'Confirming…' : 'Add Demo Credit',
                 loading: busy,
-                onPressed: busy ? null : _startRecharge,
+                onPressed: busy ? null : _submit,
               ),
             ],
           ),
@@ -199,9 +111,9 @@ class _RechargeScreenState extends ConsumerState<RechargeScreen> {
   }
 }
 
-class _SuccessView extends StatelessWidget {
-  const _SuccessView({required this.amount});
-  final double amount;
+class _CreditedView extends StatelessWidget {
+  const _CreditedView({required this.amountPaise});
+  final int amountPaise;
 
   @override
   Widget build(BuildContext context) {
@@ -215,17 +127,15 @@ class _SuccessView extends StatelessWidget {
               children: [
                 Icon(Icons.check_circle, size: 64, color: Theme.of(context).colorScheme.primary),
                 const SizedBox(height: 16),
-                Text('Money added', style: Theme.of(context).textTheme.headlineSmall),
+                Text('Demo credit added', style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 8),
                 Text(
-                  'Your wallet has been recharged.',
+                  '${formatPaise(amountPaise)} of simulated credit — not real money.',
+                  textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyLarge,
                 ),
                 const SizedBox(height: 32),
-                PrimaryButton(
-                  label: 'Done',
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
+                PrimaryButton(label: 'Done', onPressed: () => Navigator.of(context).pop()),
               ],
             ),
           ),

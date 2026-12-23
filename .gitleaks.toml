@@ -1,0 +1,30 @@
+# Gitleaks configuration (Stage 1, S-H13).
+#
+# * The default rule set applies in full.
+# * NO fingerprint suppression (.gitleaksignore) and NO history rewrite.
+# * The allowlists below are CONTENT patterns. The first covers one documented,
+#   non-secret placeholder that commit 44f661c wrote into
+#   backend/.env.example (a commented example "PEM" whose body is the
+#   literal text <placeholder>). It cannot match a real key. The second
+#   covers the fixed dummy ride tokens (kToken = "rt2_...") in the firmware
+#   host tests, scoped to firmware/tests/*.cpp.
+# * The historical development RSA key pair and ride-token secret committed
+#   before Stage 1 are reported by the full-history job on purpose: they are
+#   treated as compromised and rotated (docs/runbooks/secret-rotation.md).
+
+title = "Velo gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Documented .env.example placeholder (not a key)"
+regexTarget = "match"
+regexes = ['''-----BEGIN (PRIVATE|PUBLIC) KEY-----\n<placeholder>\n-----END (PRIVATE|PUBLIC) KEY-----''']
+paths = ['''^backend/\.env\.example$''']
+
+[[allowlists]]
+description = "Firmware host-test ride-token fixtures (fixed dummy rt2_ strings, not credentials)"
+regexTarget = "match"
+regexes = ['''kToken\d? = "rt2_[A-Za-z0-9_-]{22}"''']
+paths = ['''^firmware/tests/[^/]+\.cpp$''']

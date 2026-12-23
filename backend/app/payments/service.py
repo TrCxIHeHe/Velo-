@@ -1,3 +1,11 @@
+"""Razorpay top-ups: RETAINED FOR STAGE 3, DISABLED IN THIS RELEASE.
+
+The routes answer 503 PAYMENTS_PROVIDER_DISABLED unless PAYMENTS_PROVIDER is
+"razorpay", which the config validator refuses until real_payments_ready().
+Even when reached, crediting REAL funds goes through WalletService.credit(),
+which refuses REAL credit until real_payments_ready(). Order reconciliation
+(PAY-H01) is deferred: see docs/release/stage1-deferred.md.
+"""
 import json
 import logging
 import uuid
@@ -5,14 +13,13 @@ import uuid
 from app.core.exceptions import DuplicateReferenceError, InvalidWebhookSignatureError
 from app.payments.gateway import RazorpayGateway
 from app.payments.schemas import CreateOrderResponse
+from app.wallet.funds import FUND_REAL, SOURCE_TOPUP
 from app.wallet.service import WalletService
 
 logger = logging.getLogger(__name__)
 
-# Only these events actually move money into the wallet. Razorpay sends many
-# other event types (order.paid also fires alongside payment.captured for the
-# same transaction) — payment.captured is the single source of truth for
-# "money has settled," so only it triggers a credit.
+# Only this event moves money into the wallet. Razorpay also sends order.paid
+# for the same transaction; payment.captured is the single source of truth.
 CREDITABLE_EVENT = "payment.captured"
 
 
@@ -21,13 +28,13 @@ class PaymentService:
         self.gateway = gateway
         self.wallet_service = wallet_service
 
-    async def create_order(self, user_id: uuid.UUID, amount: float) -> CreateOrderResponse:
+    async def create_order(self, user_id: uuid.UUID, amount_paise: int) -> CreateOrderResponse:
         order = self.gateway.create_order(
-            amount, receipt=f"topup:{user_id}:{uuid.uuid4().hex[:12]}", notes={"user_id": str(user_id)}
+            amount_paise, receipt=f"topup:{user_id}:{uuid.uuid4().hex[:12]}", notes={"user_id": str(user_id)}
         )
         return CreateOrderResponse(
             order_id=order["id"],
-            amount=amount,
+            amount_paise=int(order.get("amount", amount_paise)),
             currency=order.get("currency", "INR"),
             key_id=self.gateway.key_id,
         )
@@ -48,16 +55,13 @@ class PaymentService:
             logger.warning("Razorpay payment.captured with no user_id in notes: payment_id=%s", payment.get("id"))
             return
 
-        amount_rupees = payment["amount"] / 100
+        amount_paise = int(payment["amount"])  # Razorpay amounts are integer paise
         payment_id = payment["id"]
-
-        # top_up() enforces reference_id uniqueness (checked + DB-constrained),
-        # so a webhook retry (Razorpay retries on any non-2xx response) must
-        # be swallowed here rather than surfaced — the payment was already
-        # credited the first time this payment_id was seen.
         try:
-            await self.wallet_service.top_up(
-                uuid.UUID(user_id_raw), amount_rupees, reference_id=f"razorpay:{payment_id}"
+            await self.wallet_service.credit(
+                uuid.UUID(user_id_raw), amount_paise, fund=FUND_REAL, source=SOURCE_TOPUP,
+                reference_id=f"razorpay:{payment_id}", note="Razorpay payment.captured",
             )
         except DuplicateReferenceError:
+            # Razorpay retries on any non-2xx: the payment was already credited.
             logger.info("Razorpay webhook retry for already-credited payment_id=%s", payment_id)

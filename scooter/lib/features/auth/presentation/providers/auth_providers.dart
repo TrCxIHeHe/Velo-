@@ -1,3 +1,4 @@
+import 'package:scooter/core/logging/app_logger.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -38,35 +39,24 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final AuthRepository _repo;
   final SecureStorageService _storage;
 
-Future<void> checkSession() async {
-  print("CHECK SESSION START");
-
-  final token = await _storage.getAccessToken();
-
-  print("TOKEN = $token");
-
-  if (token == null) {
-    print("NO TOKEN");
-    state = const AuthUnauthenticated();
-    return;
+  Future<void> checkSession() async {
+    AppLogger.debug('Checking stored session');
+    final token = await _storage.getAccessToken();
+    if (token == null) {
+      AppLogger.debug('No stored session');
+      state = const AuthUnauthenticated();
+      return;
+    }
+    try {
+      final user = await _repo.getMe();
+      AppLogger.debug('Session restored');
+      state = AuthAuthenticated(user);
+    } catch (e) {
+      AppLogger.error('Session check failed', e);
+      await _storage.clearSession();
+      state = const AuthUnauthenticated();
+    }
   }
-
-  try {
-    print("CALLING GETME");
-
-    final user = await _repo.getMe();
-
-    print("AUTHENTICATED");
-
-    state = AuthAuthenticated(user);
-  } catch (e) {
-    print("GETME ERROR: $e");
-
-    await _storage.clearSession();
-
-    state = const AuthUnauthenticated();
-  }
-}
 
   Future<void> loginWithFirebaseToken(String firebaseIdToken) async {
     state = const AuthLoading();

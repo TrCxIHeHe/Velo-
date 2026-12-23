@@ -1,0 +1,4 @@
+# Per-device firmware configuration: WiFi credentials, backend host, dock id.
+# Copy config.example.h -> config.h locally. Never commit config.h.
+esp32_s3/s3_gateway/config.h
+build/

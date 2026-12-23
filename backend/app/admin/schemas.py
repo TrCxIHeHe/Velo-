@@ -1,9 +1,10 @@
-from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.core.timeutil import UTCDateTime
 
 # ── Dashboard / fleet / revenue stats ───────────────────────────────────────────
 
@@ -29,6 +30,10 @@ class RevenueStatsResponse(BaseModel):
     total_spent: Decimal
     total_refunded: Decimal
     net_platform_balance_held: Decimal  # money sitting in user wallets, a liability not revenue
+    # The four fields above count the REAL fund only (0 in Stage 1). Demo
+    # activity is reported here and is never revenue.
+    simulated_credits: Decimal = Decimal("0.00")
+    simulated_ride_debits: Decimal = Decimal("0.00")
 
 
 class UserStatsResponse(BaseModel):
@@ -66,10 +71,20 @@ class AuditLogResponse(BaseModel):
     resource_type: str
     resource_id: str | None
     meta: str | None
-    created_at: datetime
+    created_at: UTCDateTime
     model_config = {"from_attributes": True}
 
 
 class AuditLogListResponse(BaseModel):
     items: list[AuditLogResponse]
     total: int
+
+
+class RecoverRideRequest(BaseModel):
+    """Admin recovery of a stuck ride (see RideService.recover_ride)."""
+
+    action: Literal["complete", "cancel_pending"]
+    # Required for an ACTIVE ride: the dock to park the scooter in. It goes
+    # through exactly the same validation/pricing/settlement as a normal end.
+    dock_id: UUID | None = None
+    reason: str = Field(..., min_length=5, max_length=300)

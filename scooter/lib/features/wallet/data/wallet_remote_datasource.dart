@@ -2,8 +2,10 @@ import 'package:dio/dio.dart';
 import 'package:scooter/core/constants/api_constants.dart';
 import 'package:scooter/core/errors/app_exception.dart';
 import 'package:scooter/features/wallet/domain/models/razorpay_order.dart';
+import 'package:scooter/features/wallet/domain/models/simulated_order.dart';
 import 'package:scooter/features/wallet/domain/models/wallet.dart';
 import 'package:scooter/features/wallet/domain/models/wallet_transaction.dart';
+import 'package:scooter/features/wallet/domain/wallet_repository.dart';
 
 class WalletRemoteDataSource {
   const WalletRemoteDataSource(this._dio);
@@ -31,28 +33,50 @@ class WalletRemoteDataSource {
     }
   }
 
-  Future<Wallet> topUp(double amount, {String? referenceId}) async {
+  /// Razorpay (retained for Stage 3; the server answers 503 in Stage 1).
+  Future<RazorpayOrder> createRazorpayOrder(int amountPaise) async {
     try {
       final r = await _dio.post(
-        ApiConstants.walletTopup,
-        data: {
-          'amount': amount,
-          if (referenceId != null) 'reference_id': referenceId,
-        },
+        ApiConstants.paymentsOrders,
+        data: {'amount_paise': amountPaise},
       );
-      return Wallet.fromJson(r.data['data'] as Map<String, dynamic>);
+      return RazorpayOrder.fromJson(r.data['data'] as Map<String, dynamic>);
     } on DioException catch (e) {
       throw _map(e);
     }
   }
 
-  Future<RazorpayOrder> createRazorpayOrder(double amount) async {
+  /// Creates a PENDING simulated top-up order (demo credit).
+  Future<SimulatedOrder> createSimulatedOrder(int amountPaise) async {
     try {
       final r = await _dio.post(
-        ApiConstants.paymentsOrders,
-        data: {'amount': amount},
+        ApiConstants.simulatedOrders,
+        data: {'amount_paise': amountPaise},
       );
-      return RazorpayOrder.fromJson(r.data['data'] as Map<String, dynamic>);
+      return SimulatedOrder.fromJson(r.data['data'] as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw _map(e);
+    }
+  }
+
+  /// Credits the order to the SIMULATED fund exactly once; safe to repeat.
+  Future<SimulatedConfirmation> confirmSimulatedOrder(String orderId) async {
+    try {
+      final r = await _dio.post('${ApiConstants.simulatedOrders}/$orderId/confirm');
+      final data = r.data['data'] as Map<String, dynamic>;
+      return SimulatedConfirmation(
+        order: SimulatedOrder.fromJson(data['order'] as Map<String, dynamic>),
+        wallet: Wallet.fromJson(data['wallet'] as Map<String, dynamic>),
+      );
+    } on DioException catch (e) {
+      throw _map(e);
+    }
+  }
+
+  Future<SimulatedOrder> getSimulatedOrder(String orderId) async {
+    try {
+      final r = await _dio.get('${ApiConstants.simulatedOrders}/$orderId');
+      return SimulatedOrder.fromJson(r.data['data'] as Map<String, dynamic>);
     } on DioException catch (e) {
       throw _map(e);
     }

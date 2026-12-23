@@ -11,7 +11,6 @@ pydantic-settings==2.10.1
 python-dotenv==1.2.2
 httpx==0.28.1
 python-multipart==0.0.32
-orjson==3.11.9
 structlog==25.4.0
 
 # Restored for merged Auth + Ride modules (Track A)
@@ -22,3 +21,8 @@ redis==5.0.0
 # Security hardening: rate limiting + payments
 slowapi==0.1.9
 razorpay==2.0.1
+
+opencv-python-headless==4.10.0.84
+pyzbar==0.1.9
+Pillow==10.4.0
+zxing-cpp==3.1.1

@@ -21,17 +21,56 @@ promotes that user's role to ADMIN directly in the DB — `require_role`
 re-reads the user from the DB on every request, so the already-issued
 token remains valid after the promotion.
 """
+import os
+import secrets
 import uuid
 from collections.abc import AsyncGenerator
 from unittest.mock import MagicMock
 
+
+def _install_test_environment() -> None:
+    """Pin the test configuration BEFORE ``app`` is imported.
+
+    ``app.config.settings`` is built at import time and reads ``backend/.env``.
+    Real environment variables take precedence over ``.env``, so setting them
+    here guarantees tests never use a developer's local keys or secrets: a
+    fresh RSA pair and ride secret are generated for every test session.
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    os.environ.update(
+        {
+            "ENVIRONMENT": "test",
+            "JWT_PRIVATE_KEY": key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            ).decode(),
+            "JWT_PUBLIC_KEY": key.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ).decode(),
+            "JWT_KEY_ID": "test-session",
+            "RIDE_TOKEN_SECRET": secrets.token_urlsafe(48),
+            "RELEASE_STAGE": "1",
+            "PAYMENTS_PROVIDER": "simulated",
+            "HARDWARE_ENABLED": "false",
+            "DOCK_SIMULATOR_ENABLED": "false",
+        }
+    )
+    for name in ("JWT_PRIVATE_KEY_FILE", "JWT_PUBLIC_KEY_FILE"):
+        os.environ.pop(name, None)
+
+
+_install_test_environment()
+
+import fakeredis
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-
-import fakeredis
 
 from app import models  # noqa: F401 — registers every model on Base.metadata
 from app.core.firebase import get_firebase_service
@@ -41,6 +80,53 @@ from app.main import app
 from app.models import User
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
+
+# ── Debug scan images: never write into the real backend/debug_scans ────────
+
+@pytest.fixture(autouse=True)
+def debug_scan_dir(tmp_path, monkeypatch):
+    from app.dock_vision import router as dock_vision_router
+
+    target = tmp_path / "debug_scans"
+    monkeypatch.setattr(dock_vision_router, "DEBUG_SCAN_DIR", target)
+    return target
+
+
+# ── Capability toggles ───────────────────────────────────────────────────────
+
+@pytest.fixture
+def hardware_enabled(monkeypatch):
+    """Enable the physical-hardware routes for one test.
+
+    Allowed only because ENVIRONMENT is development/test (the config validator
+    refuses HARDWARE_ENABLED in staging/production until Stage 2 prerequisites
+    exist). Production default is disabled, and so is the test default.
+    """
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "HARDWARE_ENABLED", True)
+    return settings
+
+
+@pytest.fixture
+def razorpay_enabled(monkeypatch):
+    """Stage-3 settings for the RETAINED Razorpay tests only.
+
+    The config validator would refuse these values (prerequisites are not
+    implemented), so they are patched onto the validated settings object, and
+    the prerequisite set is patched so real_payments_ready() is true for the
+    test. Nothing outside the test is affected.
+    """
+    from app.config import settings
+    from app.core import capabilities
+
+    monkeypatch.setattr(capabilities, "IMPLEMENTED_PREREQUISITES", capabilities.REAL_PAYMENT_PREREQUISITES)
+    monkeypatch.setattr(settings, "RELEASE_STAGE", 3)
+    monkeypatch.setattr(settings, "REAL_PAYMENT_RELEASE_APPROVAL_ID", "TEST-ONLY")
+    monkeypatch.setattr(settings, "PAYMENTS_PROVIDER", "razorpay")
+    assert capabilities.real_payments_ready(settings)
+    return settings
 
 
 # ── DB engine — fresh in-memory SQLite per test function ─────────────────────
@@ -101,7 +187,14 @@ def redis_mock():
 @pytest_asyncio.fixture(scope="function")
 async def client(db_session, firebase_mock, redis_mock) -> AsyncGenerator[AsyncClient, None]:
     async def _override_get_db():
-        yield db_session
+        # Mirrors app.database.get_db: commit on success, roll back on any
+        # error, so tests see exactly what production would persist.
+        try:
+            yield db_session
+            await db_session.commit()
+        except Exception:
+            await db_session.rollback()
+            raise
 
     app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_firebase_service] = lambda: firebase_mock
@@ -196,3 +289,22 @@ async def admin_headers(client: AsyncClient, firebase_mock, db_session: AsyncSes
     firebase_mock.verify_id_token.return_value = {"uid": MOCK_UID, "phone_number": MOCK_PHONE}
 
     return {"Authorization": f"Bearer {token}"}
+
+
+# ── Ride / pricing world builder (see tests/world.py) ────────────────────────
+
+@pytest.fixture
+def simulator_enabled(monkeypatch):
+    """Turn on the dock simulator (owner-only simulated unlock at demo docks)."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "DOCK_SIMULATOR_ENABLED", True)
+    return settings
+
+
+@pytest_asyncio.fixture
+async def world(client, db_session, auth_headers, redis_mock, simulator_enabled):
+    from tests.world import World
+
+    me = (await client.get("/api/v1/auth/me", headers=auth_headers)).json()["data"]
+    return World(db_session, redis_mock, uuid.UUID(me["id"]), auth_headers)

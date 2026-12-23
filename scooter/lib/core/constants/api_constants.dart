@@ -1,7 +1,7 @@
 abstract final class ApiConstants {
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000/api/v1',
+    defaultValue: 'http://127.0.0.1:8000/api/v1',
   );
 
   static const String login = '/auth/login';
@@ -10,9 +10,9 @@ abstract final class ApiConstants {
   static const String me = '/auth/me';
 
   static const String wallet = '/wallet';
-  static const String walletTopup = '/wallet/topup';
   static const String walletTransactions = '/wallet/transactions';
   static const String paymentsOrders = '/payments/orders';
+  static const String simulatedOrders = '/payments/simulated/orders';
 
   static const String rides = '/rides';
   static const String docks = '/docks';

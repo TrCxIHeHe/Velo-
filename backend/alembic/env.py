@@ -10,9 +10,19 @@ from app.database import Base
 from app import models  # noqa: F401  registers all models on Base.metadata
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
+# Target database, first match wins:
+#   1. config.attributes["database_url"]  (programmatic use, e.g. the PG test suite)
+#   2. `alembic -x dburl=...`             (one-off CLI use)
+#   3. settings.DATABASE_URL              (normal deployments)
+_database_url = (
+    config.attributes.get("database_url")
+    or context.get_x_argument(as_dictionary=True).get("dburl")
+    or settings.DATABASE_URL.get_secret_value()
+)
+config.set_main_option("sqlalchemy.url", _database_url.replace("%", "%%"))
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep application loggers enabled when migrations run in-process (tests).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

@@ -1,8 +1,23 @@
+# Build context is backend/. Nothing below may ever enter an image:
+# local environments, secrets, keys, caches, test data and debug output.
 .venv/
+venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 .git/
-.env
-tests/
 .github/
+tests/
+debug_scans/
+
+# Secrets and key material (production mounts them at runtime as files).
+.env
+.env.*
+*.pem
+*.key
+secrets/
+firebase-service-account.json
+*service-account*.json

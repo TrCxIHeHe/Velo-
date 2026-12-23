@@ -105,7 +105,10 @@ class TestRefresh:
         assert data["access_token"] != session["access_token"]
         assert data["refresh_token"] != session["refresh_token"]
 
-    async def test_reused_old_token_revokes_family_including_new_token(self, client: AsyncClient):
+    async def test_reused_old_token_revokes_family_including_new_token(self, client: AsyncClient, monkeypatch):
+        # Replay OUTSIDE the reuse grace window (grace disabled): family is killed.
+        from app.config import settings
+        monkeypatch.setattr(settings, "REFRESH_REUSE_GRACE_SECONDS", 0)
         session = await self._login(client)
         old_refresh = session["refresh_token"]
 
@@ -130,7 +133,10 @@ class TestRefresh:
         )
         assert r3.status_code == 401
 
-    async def test_reuse_revokes_entire_family(self, client: AsyncClient):
+    async def test_reuse_revokes_entire_family(self, client: AsyncClient, monkeypatch):
+        # Replay OUTSIDE the reuse grace window (grace disabled): family is killed.
+        from app.config import settings
+        monkeypatch.setattr(settings, "REFRESH_REUSE_GRACE_SECONDS", 0)
         session = await self._login(client)
         old_refresh = session["refresh_token"]
 

@@ -5,67 +5,72 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.audit.repository import AuditLogRepository
+from app.core.exceptions import DuplicateReferenceError
 from app.models.audit_log import AuditLog
+from app.models.wallet import WalletTransaction
+from app.wallet.funds import FUND_SIMULATED
 from app.wallet.repository import WalletRepository
 from app.wallet.service import WalletService
 
 
-@pytest.mark.asyncio
-async def test_top_up_writes_audit_log(db_session):
+async def _actions(db_session, action):
+    return (await db_session.execute(select(AuditLog).where(AuditLog.action == action))).scalars().all()
+
+
+async def test_credit_writes_audit_log(db_session):
     svc = WalletService(WalletRepository(db_session), AuditLogRepository(db_session))
     user_id = uuid.uuid4()
-    await svc.top_up(user_id, 100.0)
-
-    logs = (await db_session.execute(select(AuditLog).where(AuditLog.action == "WALLET_TOPUP"))).scalars().all()
-    assert len(logs) == 1
-    assert logs[0].user_id == user_id
-    assert logs[0].resource_type == "wallet"
+    await svc.credit(user_id, 10000, fund=FUND_SIMULATED, source="ADMIN_ADJUSTMENT", reference_id="c1")
+    logs = await _actions(db_session, "WALLET_CREDIT_ADMIN_ADJUSTMENT")
+    assert len(logs) == 1 and logs[0].user_id == user_id and logs[0].resource_type == "wallet"
+    assert "fund=SIMULATED" in logs[0].meta
 
 
-@pytest.mark.asyncio
 async def test_debit_for_ride_writes_audit_log(db_session):
     svc = WalletService(WalletRepository(db_session), AuditLogRepository(db_session))
-    user_id = uuid.uuid4()
-    await svc.top_up(user_id, 100.0)
-    ride_id = uuid.uuid4()
-    await svc.debit_for_ride(user_id, 30.0, ride_id)
-
-    logs = (
-        await db_session.execute(select(AuditLog).where(AuditLog.action == "WALLET_DEBIT_RIDE_FARE"))
-    ).scalars().all()
-    assert len(logs) == 1
-    assert str(ride_id) in logs[0].meta
+    user_id, ride_id = uuid.uuid4(), uuid.uuid4()
+    await svc.credit(user_id, 10000, fund=FUND_SIMULATED, source="ADMIN_ADJUSTMENT", reference_id="c1")
+    await svc.debit_for_ride(user_id, 3000, ride_id, fund=FUND_SIMULATED)
+    logs = await _actions(db_session, "WALLET_DEBIT_RIDE_FARE")
+    assert len(logs) == 1 and str(ride_id) in logs[0].meta
 
 
-@pytest.mark.asyncio
 async def test_admin_adjust_writes_audit_log_with_actor(db_session):
     svc = WalletService(WalletRepository(db_session), AuditLogRepository(db_session))
-    target_user = uuid.uuid4()
-    admin_user = uuid.uuid4()
-    await svc.admin_adjust(target_user, 50.0, "manual credit", None, actor_id=admin_user)
-
-    logs = (
-        await db_session.execute(select(AuditLog).where(AuditLog.action == "WALLET_ADMIN_ADJUST"))
-    ).scalars().all()
-    assert len(logs) == 1
-    assert logs[0].user_id == admin_user
-    assert str(target_user) in logs[0].meta
+    target_user, admin_user = uuid.uuid4(), uuid.uuid4()
+    await svc.admin_adjust(target_user, 5000, fund=FUND_SIMULATED, reference_id="adj-1",
+                           note="manual credit", actor_id=admin_user)
+    logs = await _actions(db_session, "WALLET_ADMIN_ADJUST")
+    assert len(logs) == 1 and logs[0].user_id == admin_user and str(target_user) in logs[0].meta
 
 
-@pytest.mark.asyncio
 async def test_wallet_service_works_without_audit_repo(db_session):
-    """audit_repo is optional — service-layer callers that don't pass one
-    (existing test suite, internal helpers) must not break."""
     svc = WalletService(WalletRepository(db_session))
-    wallet = await svc.top_up(uuid.uuid4(), 20.0)
+    wallet, _ = await svc.credit(uuid.uuid4(), 2000, fund=FUND_SIMULATED, source="ADMIN_ADJUSTMENT",
+                                 reference_id="c2")
     assert wallet.balance == 20.0
 
 
-@pytest.mark.asyncio
-async def test_wallet_transaction_amount_check_constraint_at_db_level(db_session):
-    """Defense in depth: even bypassing the service-layer amount<=0 check,
-    the DB itself must reject a non-positive wallet_transactions.amount."""
+async def test_legacy_amount_check_constraint_still_enforced(db_session):
+    """The legacy Float CHECK (amount > 0) stays until the contract migration."""
     repo = WalletRepository(db_session)
-    wallet = await repo.create(uuid.uuid4())
+    wallet = await repo.get_or_create(uuid.uuid4())
+    db_session.add(WalletTransaction(
+        wallet_id=wallet.id, type="CREDIT", source="TOPUP", fund_type="REAL", amount=-5.0,
+        amount_paise=1, balance_after_paise=1, fund_balance_after_paise=1,
+    ))
     with pytest.raises(IntegrityError):
-        await repo.create_transaction(wallet.id, "CREDIT", "TOPUP", -5.0, 10.0)
+        await db_session.flush()
+
+
+async def test_duplicate_reference_is_enforced_by_the_database(db_session):
+    """Bypassing the service pre-check, the UNIQUE constraint still rejects a
+    duplicate reference and the repository maps it to DuplicateReferenceError."""
+    repo = WalletRepository(db_session)
+    wallet = await repo.get_or_create(uuid.uuid4())
+    kwargs = {"wallet_id": wallet.id, "txn_type": "CREDIT", "source": "ADMIN_ADJUSTMENT", "fund": FUND_SIMULATED,
+              "amount_paise": 100, "balance_after_paise": 100, "fund_balance_after_paise": 100,
+              "reference_id": "dup-ref", "note": None}
+    await repo.insert_entry(**kwargs)
+    with pytest.raises(DuplicateReferenceError):
+        await repo.insert_entry(**kwargs)

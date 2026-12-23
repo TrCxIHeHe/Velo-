@@ -31,9 +31,8 @@ class RazorpayGateway:
             self._client = razorpay.Client(auth=(self.key_id, self.key_secret))
         return self._client
 
-    def create_order(self, amount_rupees: float, receipt: str, notes: dict) -> dict:
-        """Amount is converted to paise (Razorpay's smallest currency unit)."""
-        amount_paise = int(round(amount_rupees * 100))
+    def create_order(self, amount_paise: int, receipt: str, notes: dict) -> dict:
+        """Amount in paise (Razorpay's smallest currency unit); no float math."""
         return self.client.order.create({
             "amount": amount_paise,
             "currency": "INR",
@@ -57,5 +56,7 @@ class RazorpayGateway:
 @lru_cache(maxsize=1)
 def get_razorpay_gateway() -> RazorpayGateway:
     return RazorpayGateway(
-        settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET, settings.RAZORPAY_WEBHOOK_SECRET
+        settings.RAZORPAY_KEY_ID,
+        settings.RAZORPAY_KEY_SECRET.get_secret_value(),
+        settings.RAZORPAY_WEBHOOK_SECRET.get_secret_value(),
     )

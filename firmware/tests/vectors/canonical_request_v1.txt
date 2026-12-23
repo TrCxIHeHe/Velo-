@@ -1,0 +1,13 @@
+# VELO-ECDSA-P256-SHA256-V1 canonical-request contract vector.
+# Read by BOTH backend/tests/capabilities/test_per_dock_auth.py and
+# firmware/tests/test_device_auth.cpp. Change only together with
+# docs/hardware/device-identity-and-auth.md. 'expected' uses \n escapes.
+# method is deliberately lowercase: both sides must uppercase it.
+method=post
+path=/api/v1/docks/33333333-3333-3333-3333-333333333333/scan
+query=
+timestamp=1766000000
+nonce=00112233445566778899aabbccddeeff
+key_id=a8bba72d9f1f7352c2732f6479beedd4fb8827cc072cd8b5882ad48283ac4e5e
+content_sha256=84458d2ca01784469160a0bc36ced9c4beb83243d9c1aa4a443f8a7fcb2a35a7
+expected=VELO-ECDSA-P256-SHA256-V1\nPOST\n/api/v1/docks/33333333-3333-3333-3333-333333333333/scan\n\n1766000000\n00112233445566778899aabbccddeeff\na8bba72d9f1f7352c2732f6479beedd4fb8827cc072cd8b5882ad48283ac4e5e\n84458d2ca01784469160a0bc36ced9c4beb83243d9c1aa4a443f8a7fcb2a35a7

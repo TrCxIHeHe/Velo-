@@ -6,9 +6,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+# Which requirements set to install: base (default; development compose) or
+# prod (production compose: base + gunicorn). Only requirements/ is copied;
+# no source, .env or secret ever enters the builder stage.
+ARG REQUIREMENTS=base
+
 WORKDIR /build
-COPY requirements/base.txt .
-RUN pip install --no-cache-dir --user -r base.txt
+COPY requirements/ ./requirements/
+RUN pip install --no-cache-dir --user -r requirements/${REQUIREMENTS}.txt
 
 FROM python:3.12-slim
 
@@ -16,8 +21,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+# curl   — used by the HEALTHCHECK below
+# libzbar0 — runtime shared lib required by pyzbar (app/dock_vision/service.py)
+#            for QR decoding; pyzbar dlopens this at import time, so it must
+#            be present in this final runtime stage, not just the builder.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
+    libzbar0 \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user. Never run the app as root in a container —

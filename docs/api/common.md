@@ -178,11 +178,36 @@ Example:
 
 409 Conflict
 
+410 Gone (an endpoint permanently disabled for security, e.g. `WALLET_TOPUP_DISABLED`)
+
 422 Validation Error
 
 429 Too Many Requests
 
 500 Internal Server Error
+
+503 Service Unavailable (a capability disabled in this release, e.g. `HARDWARE_DISABLED`,
+`PAYMENTS_PROVIDER_DISABLED`, `PAYMENTS_SIMULATION_DISABLED`)
+
+## Errors raised outside route handlers
+
+Authentication and authorization dependencies, unknown routes and request
+validation also use the error envelope above (never FastAPI's default
+`{"detail": ...}` shape):
+
+| Situation | Status | `error.code` |
+|---|---|---|
+| Missing, malformed, expired or rotated-out access token | 401 | `AUTH_INVALID_TOKEN` / `AUTH_TOKEN_EXPIRED` |
+| Authenticated but lacking the role | 403 | `AUTH_FORBIDDEN` |
+| Unknown route | 404 | `NOT_FOUND` |
+| Wrong method | 405 | `METHOD_NOT_ALLOWED` |
+| Request body/query fails validation | 422 | `VALIDATION_ERROR` |
+
+`VALIDATION_ERROR` messages name the failing fields only; submitted values are
+never echoed back.
+
+Access tokens carry a `kid` header. After a signing-key rotation, tokens from
+the previous key are rejected with 401 and clients must refresh or log in again.
 
 ---
 
@@ -298,6 +323,21 @@ Mandatory
 Refresh Token Family Tracking:
 Mandatory
 
+Refresh rotation rules (`POST /auth/refresh`):
+
+* A refresh token rotates **at most once** (atomic conditional update).
+* A token issued with `X-Device-Id` must be presented with the same header:
+  a missing header returns `401 AUTH_REFRESH_INVALID` (the session is kept);
+  a different device returns `401 AUTH_REFRESH_REUSE` and revokes the whole
+  session family.
+* Presenting an already-rotated token returns `401 AUTH_REFRESH_REUSE` and
+  revokes the family, except for a same-device replay within
+  `REFRESH_REUSE_GRACE_SECONDS` (default 10 s) of the rotation, which is
+  refused without revocation so a client's own concurrent refreshes do not
+  log it out. No tokens are ever issued for a replay. Clients should still
+  make refresh single-flight.
+* An expired token returns `401 AUTH_REFRESH_EXPIRED`.
+
 Refresh Token Storage:
 Hashed only
 
@@ -331,3 +371,10 @@ Deprecated endpoints:
 1. Must be documented
 2. Must remain available for minimum 6 months
 3. Must provide migration guidance
+
+Exception (disabled for security): an endpoint whose continued operation is a
+security defect may be disabled immediately, without the 6-month window. It
+then answers `410 Gone` with a stable error code and a message naming the
+replacement. Stage 1 uses this once: `POST /wallet/topup` credited any amount
+the client asked for; it now returns `410 WALLET_TOPUP_DISABLED` and clients
+use `POST /payments/simulated/orders` instead (see docs/api/wallet.md).
