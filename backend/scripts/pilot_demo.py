@@ -94,6 +94,7 @@ async def seed() -> None:
         assert not result.errors, result.errors
         await service.attest_days(s, pilot.id, START - timedelta(days=1),
                                   TODAY - timedelta(days=1), "demo")
+        pilot.end_date = START + timedelta(days=27)  # a four-week pilot
         await s.commit()
 
 
