@@ -5,6 +5,7 @@ import 'package:scooter/core/widgets/app_button.dart';
 import 'package:scooter/features/auth/domain/models/user.dart';
 import 'package:scooter/features/auth/presentation/providers/auth_providers.dart';
 import 'package:scooter/features/auth/presentation/providers/auth_state.dart';
+import 'package:scooter/features/pilot/presentation/pilot_providers.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -17,6 +18,8 @@ class ProfileScreen extends ConsumerWidget {
     }
     final User user = state.user;
     final themeMode = ref.watch(themeModeProvider);
+    final referralCode =
+        ref.watch(pilotStatusProvider).valueOrNull?.referralCode;
 
     return Scaffold(
       appBar: AppBar(
@@ -49,6 +52,14 @@ class ProfileScreen extends ConsumerWidget {
           const Divider(),
           _Tile(icon: Icons.badge_outlined, label: 'Role', value: user.role),
           const Divider(),
+          if (referralCode != null) ...[
+            _Tile(
+              icon: Icons.group_add_outlined,
+              label: 'Your referral code',
+              value: referralCode,
+            ),
+            const Divider(),
+          ],
           const SizedBox(height: 8),
           Text('Appearance', style: Theme.of(context).textTheme.labelLarge),
           const SizedBox(height: 8),

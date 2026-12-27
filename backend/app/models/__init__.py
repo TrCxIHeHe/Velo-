@@ -1,3 +1,9 @@
+from app.models.analytics import (
+    AnalyticsAttestedDay,
+    AnalyticsPilot,
+    AnalyticsPrompt,
+    AnalyticsRider,
+)
 from app.models.audit_log import AuditLog
 from app.models.device import DeviceCredential, DockDevice
 from app.models.dock import Dock, DockSlot, Vehicle
@@ -15,4 +21,5 @@ __all__ = [
     "User", "RefreshToken", "Dock", "DockSlot", "Vehicle", "Ride", "RideEvent",
     "DockPairFare", "Wallet", "WalletTransaction", "AuditLog", "Notification", "PaymentOrder",
     "VehicleStatus", "DockDevice", "DeviceCredential",
+    "AnalyticsPilot", "AnalyticsRider", "AnalyticsPrompt", "AnalyticsAttestedDay",
 ]

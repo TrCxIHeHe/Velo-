@@ -55,7 +55,7 @@ def _credential(device_id: str, status: str = "ACTIVE", revoked: bool = False) -
 def test_upgrade_from_stage1_head_keeps_data_and_round_trips():
     upgrade(STAGE1_HEAD)
     dock_id = _dock()
-    upgrade("head")
+    upgrade(DEVICES)
     assert current_revision() == DEVICES
     assert scalar("SELECT count(*) FROM docks WHERE id = :id", id=dock_id) == 1
 
@@ -66,7 +66,7 @@ def test_upgrade_from_stage1_head_keeps_data_and_round_trips():
     assert scalar("SELECT to_regclass('dock_devices')") is None
     assert scalar("SELECT to_regclass('device_credentials')") is None
     assert scalar("SELECT count(*) FROM docks WHERE id = :id", id=dock_id) == 1
-    upgrade("head")
+    upgrade(DEVICES)
     assert current_revision() == DEVICES
 
 

@@ -24,7 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 STAGE1_HEAD = "20261212_0003"
 # 20261218_0001 (HW-H01 device registry) only adds two tables that nothing
 # reads while hardware is disabled, so a Stage 1 release may run on either.
-SUPPORTED_HEADS = frozenset({STAGE1_HEAD, "20261218_0001"})
+# 20261226_0001 (pilot analytics) is additive too: new tables, functions, views.
+SUPPORTED_HEADS = frozenset({STAGE1_HEAD, "20261218_0001", "20261226_0001"})
 DEV_KEY_IDS = {"", "dev", "ephemeral-dev"}
 
 

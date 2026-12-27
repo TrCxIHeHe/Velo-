@@ -7,6 +7,7 @@ import 'package:scooter/features/auth/presentation/screens/login_screen.dart';
 import 'package:scooter/features/auth/presentation/screens/onboarding_screen.dart';
 import 'package:scooter/features/auth/presentation/screens/profile_screen.dart';
 import 'package:scooter/features/auth/presentation/screens/splash_screen.dart';
+import 'package:scooter/features/pilot/presentation/pilot_gate.dart';
 import 'package:scooter/features/ride/presentation/screens/qr_unlock_screen.dart';
 import 'package:scooter/features/ride/presentation/screens/ride_receipt_screen.dart';
 import 'package:scooter/features/ride/presentation/screens/ride_tracking_screen.dart';
@@ -100,7 +101,7 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutes.home,
-        builder: (_, __) => const HomeShell(),
+        builder: (_, __) => const PilotGate(child: HomeShell()),
       ),
       GoRoute(
         path: AppRoutes.profile,

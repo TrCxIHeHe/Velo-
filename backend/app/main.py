@@ -9,6 +9,7 @@ from slowapi.errors import RateLimitExceeded
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.admin.router import router as admin_router
+from app.analytics.router import router as pilot_router
 from app.auth.router import router as auth_router
 from app.config import settings
 from app.core.exceptions import AppException
@@ -136,6 +137,7 @@ def create_app() -> FastAPI:
     app.include_router(payments_router, prefix=settings.API_V1_PREFIX)
     app.include_router(notifications_router, prefix=settings.API_V1_PREFIX)
     app.include_router(dock_vision_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(pilot_router, prefix=settings.API_V1_PREFIX)
 
     return app
 

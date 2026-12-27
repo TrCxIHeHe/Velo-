@@ -1,0 +1,31 @@
+# Optional add-on for the production stack. Metabase listens on the server's
+# loopback only; reach it with:  ssh -L 3000:127.0.0.1:3000 user@server
+#
+#   docker compose --env-file /etc/velo/compose.env \
+#     -f docker-compose.prod.yml -f docker-compose.metabase.yml up -d metabase
+#
+# In Metabase add a PostgreSQL database: host "postgres", port 5432,
+# user "metabase_reader" (see metabase_readonly.sql).
+name: velo
+
+services:
+  metabase:
+    # Choose a current release and pin it, e.g. metabase/metabase:vX.Y.Z
+    image: ${METABASE_IMAGE:?set METABASE_IMAGE to a pinned metabase image}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - metabase_data:/metabase-data
+    environment:
+      MB_DB_FILE: /metabase-data/metabase.db
+    networks:
+      - data
+      - metabase_web
+
+networks:
+  metabase_web:
+    driver: bridge
+
+volumes:
+  metabase_data:
